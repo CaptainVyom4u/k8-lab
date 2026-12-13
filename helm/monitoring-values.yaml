@@ -1,0 +1,56 @@
+# Grafana configuration
+grafana:
+  enabled: true
+  adminUser: admin
+  adminPassword: admin
+
+  persistence:
+    enabled: false
+  resources:
+    requests:
+      memory: 128Mi
+      cpu: 100m
+    limits:
+      memory: 512Mi
+      cpu: 500m
+
+# prometheus configuration
+prometheus:
+  enabled: true
+  prometheusSpec:
+    replicas: 1
+    retention: 3d
+    retentionSize: "5GiB"
+    resources:
+      requests:
+        memory: 1Gi
+        cpu: 500m
+      limits:
+        memory: 2Gi
+        cpu: 2
+
+#Alertmanager configuration
+alertmanager:
+  enabled: true
+
+  alertmanagerSpec:
+    replicas: 1
+    resources:
+      requests:
+        memory: 128Mi
+        cpu: 100m
+      limits:
+        memory: 512Mi
+        cpu: 500m
+
+# Node exporter configuration
+nodeExporter:
+  enabled: true
+
+# kube-state-metrics configuration
+kubeStateMetrics:
+  enabled: true
+
+# prometheus operator configuration
+prometheusOperator:
+  enabled: true                
