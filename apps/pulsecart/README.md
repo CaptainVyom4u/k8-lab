@@ -2,18 +2,6 @@
 
 PulseCart is an instrumented demo storefront for learning Prometheus and Grafana. It includes a storefront UI, synthetic traffic, order and payment metrics, and fault-injection controls. Its `/metrics` endpoint exposes HTTP, business, Node.js, and process metrics.
 
-## Run with Docker Compose
-
-From the repository root:
-
-```bash
-cd apps/pulsecart
-docker compose up -d --build
-```
-
-Open the storefront at <http://localhost:8080>, Prometheus at
-<http://localhost:9091>, and Grafana at <http://localhost:3001>.
-
 ## Deploy to the local Kind cluster with Helm
 
 Prerequisites: Docker, Kind, kubectl, Helm, and the `monitoring-lab` cluster

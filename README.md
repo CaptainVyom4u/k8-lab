@@ -84,7 +84,10 @@ k8-lab/
 ├── kind/
 │   └── cluster.yaml           # Kind cluster definition (3-node)
 ├── helm/
-│   └── values.yaml            # kube-prometheus-stack Helm values
+│   └── monitoring-values.yaml # kube-prometheus-stack Helm values
+├── apps/
+│   └── pulsecart/
+│       └── helm/pulsecart/    # PulseCart Helm chart
 └── README.md
 ```
 
@@ -339,53 +342,15 @@ Senior DevOps Engineer — Cloud Observability
 
 ## PulseCart application guide
 
-PulseCart is a small, deliberately breakable storefront service that is fully
-instrumented for Prometheus. It ships with Prometheus, a provisioned Grafana
-dashboard, alert rules, built-in synthetic traffic, and one-click fault
-injection so you can demonstrate the full **instrument → scrape → dashboard →
-alert** loop in a few minutes.
-
-Run the Compose command below from the repository root. For the other
-app-specific commands, use `apps/pulsecart` as the working directory unless
-the command explicitly changes to the repository root.
-
-```bash
-cd apps/pulsecart
-docker compose up -d --build
-```
-
-Then open:
-
-| What | URL | Notes |
-| --- | --- | --- |
-| PulseCart demo UI | <http://localhost:8080> | Storefront + chaos controls |
-| Raw metrics | <http://localhost:8080/metrics> | Prometheus text exposition format |
-| Prometheus | <http://localhost:9091> | Targets: `/targets`, alerts: `/alerts`, rules: `/rules` |
-| Grafana | <http://localhost:3001> | Dashboard opens automatically; anonymous viewer is on. Admin login: `admin` / `admin` |
-
-> Host port **9091** maps to Prometheus' internal 9090 and **3001** maps to
-> Grafana's internal 3000, so they do not collide with local Prometheus/Grafana
-> installs on 9090/3000. The UI links assume these host ports. If you remap
-> them in `apps/pulsecart/docker-compose.yml`, also update `SERVICE_PORTS` in
-> `apps/pulsecart/public/index.html` and the links in the dashboard generator.
-
-The stack needs Docker with Compose v2. The app container uses Node.js 22 and
-the only runtime dependencies are Express and the official
-`@prometheus-io/client` library.
+PulseCart is an instrumented storefront with built-in synthetic traffic and
+fault injection. Deploy it to the local Kind cluster using the Helm chart
+described below. The chart integrates it with the lab's Prometheus and Grafana.
 
 ### What is in the box
 
-```
-Browser ──▶ PulseCart app :8080 ──GET /metrics──▶ Prometheus :9091 ──▶ Grafana :3001
-                  │
-                  ├── built-in synthetic traffic (products + orders)
-                  ├── chaos injection (slow / error storm / payment outage)
-                  └── in-memory orders + simulated payment provider
-```
-
 - **Instrumented service** — HTTP golden signals, business counters, histograms,
   gauges and Node.js/process default metrics.
-- **Prometheus** — scrapes the app every 5 seconds, retains 6 hours of demo data,
+- **Prometheus** — scrapes the app every 5 seconds, retains 3 days of data,
   and evaluates alert rules every 5 seconds.
 - **Grafana** — Prometheus datasource and the *PulseCart · DevOps Monitoring Demo*
   dashboard are provisioned from files, so there is no manual setup.
@@ -416,18 +381,13 @@ Give it about 30 seconds after startup for the first panels to populate.
    payments are declined with HTTP 502. *Orders per minute* shows failed
    `payment_declined` attempts and `PulseCartPaymentOutage` fires. The UI's
    5xx ratio is cumulative, so it will lag behind the rate-based Grafana panels.
-5. **Kill the service.** Run `docker compose stop app`. The Grafana
-   *Scrape target* panel drops to **Down**, and `PulseCartDown` fires after
-   about 20 seconds. Bring it back with `docker compose start app`.
-6. **Recover and compare.** Switch back to **Nominal**. Latency and errors fall
+5. **Recover and compare.** Switch back to **Nominal**. Latency and errors fall
    on the dashboard and the alerts resolve.
 
 Timing is approximate: alert expressions use a 1-minute rate window and most
 alerts have a 30-second `for` clause, so expect roughly 60–90 seconds from
 injecting a fault to seeing a firing alert. Alerts are visible in Prometheus'
-UI. The Compose demo does not include Alertmanager, so it sends no
-notifications. The Kubernetes monitoring stack includes Alertmanager, but no
-notification receiver is configured by default. See
+UI. Alertmanager handles notifications and silences; see
 [Slack notifications](#slack-notifications) to configure one for PulseCart.
 
 #### Chaos modes
@@ -438,18 +398,16 @@ notification receiver is configured by default. See
 | `slow` | Storefront API calls wait an extra 250–600 ms; payment processing takes 600–1200 ms longer | `pulsecart_http_request_duration_seconds`, `pulsecart_payment_duration_seconds`, p95 quantiles | `PulseCartHighLatency` (p95 > 1s for 30s) |
 | `error_storm` | ~40% of product and order requests return HTTP 503 before reaching the handler | 5xx ratio, `status_code` label, event stream errors | `PulseCartHighErrorRate` (5xx ratio > 15% for 30s) |
 | `payment_outage` | ~80% of payments are declined; POST `/api/orders` returns HTTP 502 | `pulsecart_orders_failed_total{reason="payment_declined"}`, created vs failed orders, payment duration | `PulseCartPaymentOutage` (failure ratio > 20% for 30s) |
-| service stopped | Prometheus cannot scrape the app | `up{job="pulsecart"}` = 0, Grafana scrape target stat | `PulseCartDown` (fails for 20s) |
 
 The control plane (`/api/chaos`, `/api/stats`, `/metrics` and health endpoints)
 is exempt from injection, so you can always recover and the UI stays usable.
 
 ### Metrics reference
 
-All app metrics carry the default label `app="pulsecart"`. Prometheus adds
-`job="pulsecart"`, `instance="app:8080"`, `service="pulsecart"` and
-`environment="demo"` to scraped samples. `route` labels are route templates
-(for example `/api/orders/:id`), never raw URLs or order IDs, to keep
-cardinality bounded.
+All app metrics carry the default label `app="pulsecart"`. Prometheus labels
+scraped samples with `job="pulsecart"` and an `instance` identifying the pod
+endpoint. `route` labels are route templates (for example `/api/orders/:id`),
+never raw URLs or order IDs, to keep cardinality bounded.
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -557,17 +515,13 @@ the app process restarts.
 
 ### Alert rules
 
-PulseCart keeps equivalent rule definitions for both deployment modes:
+The PulseCart Helm chart creates a Kubernetes `PrometheusRule` from
+[`prometheusrule.yaml`](apps/pulsecart/helm/pulsecart/templates/prometheusrule.yaml).
+Its `release: monitoring-stack` label matches the Prometheus Operator's rule
+selector, so deploying PulseCart with `./scripts/deploy-pulsecart.sh` installs
+the rules in the app namespace.
 
-- **Docker Compose:** [`apps/pulsecart/monitoring/prometheus/alerts.yml`](apps/pulsecart/monitoring/prometheus/alerts.yml)
-  is loaded by the Compose Prometheus configuration.
-- **Kubernetes:** the PulseCart Helm chart creates a `PrometheusRule` from
-  [`prometheusrule.yaml`](apps/pulsecart/helm/pulsecart/templates/prometheusrule.yaml).
-  Its `release: monitoring-stack` label matches the Prometheus Operator's rule
-  selector, so deploying PulseCart with `./scripts/deploy-pulsecart.sh` installs
-  the rules in the app namespace.
-
-Both define the `pulsecart-golden-signals` group:
+The `pulsecart-golden-signals` group defines:
 
 | Alert | Condition | For | Severity |
 | --- | --- | --- | --- |
@@ -576,18 +530,7 @@ Both define the `pulsecart-golden-signals` group:
 | `PulseCartHighLatency` | p95 latency > 1s over 1m | 30s | warning |
 | `PulseCartPaymentOutage` | payment decline ratio > 20% over 1m | 30s | warning |
 
-Check configuration and rule syntax:
-
-```bash
-docker compose exec prometheus promtool check config /etc/prometheus/prometheus.yml
-```
-
-Rule files are mounted read-only. After editing `alerts.yml`, restart
-Prometheus (`docker compose restart prometheus`). Prometheus is started with
-`--web.enable-lifecycle`, so `curl -X POST http://localhost:9091/-/reload` also
-works.
-
-For Kubernetes, redeploy the chart after changing the `PrometheusRule` template:
+Redeploy the chart after changing the `PrometheusRule` template:
 
 ```bash
 ./scripts/deploy-pulsecart.sh
@@ -669,47 +612,18 @@ ready to apply after the Secret has been created.
 
 ### Load generator
 
-Built-in traffic is enough for a quick demo. For a heavier, controllable load:
+With PulseCart deployed and its service port-forwarded to `localhost:8080`, run
+the load generator from the app directory:
 
 ```bash
-## On the host, with the app running on localhost:8080
+cd apps/pulsecart
 npm run load -- --rps 40 --duration 60 --orders 0.4
-
-## Or inside the app container
-docker compose exec app npm run load -- --rps 40 --duration 60 --orders 0.4
 ```
 
 Options: `--url`, `--rps` (1–500), `--duration` (seconds), `--orders` (share of
 requests that attempt orders), `--help`. The script prints completed/5xx
 counts and latency percentiles, which is handy for comparing a calm run with a
 chaos run.
-
-### Run the app locally
-
-Node.js 22+ is required. The service works without Docker; Prometheus and
-Grafana are easiest to run through the provided Compose stack.
-
-```bash
-npm ci
-npm start          # http://localhost:8080, built-in traffic enabled
-npm test           # app and metrics tests
-```
-
-Environment variables:
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `PORT` | `8080` | HTTP port |
-| `HOST` | `0.0.0.0` | Bind address |
-| `DEMO_TRAFFIC_ENABLED` | `true` | Enable the built-in synthetic traffic loop |
-| `DEMO_TRAFFIC_INTERVAL_MS` | `400` | Delay between synthetic requests (50–60000 ms) |
-| `CHAOS_MODE` | `normal` | Initial chaos mode; invalid values fall back to `normal` |
-
-To explore the code without synthetic traffic:
-
-```bash
-DEMO_TRAFFIC_ENABLED=false npm start
-```
 
 ### Deploy to the local Kind cluster with Helm
 
@@ -792,29 +706,11 @@ Prometheus Operator selector. Keep this value aligned with the actual Helm
 release name if you installed the monitoring stack under a different name.
 See the app's chart values in [`apps/pulsecart/helm/pulsecart/values.yaml`](apps/pulsecart/helm/pulsecart/values.yaml).
 
-The existing Compose file at
-`apps/pulsecart/monitoring/prometheus/prometheus.yml` is only for Docker
-Compose (`app:8080`). For the Kubernetes operator setup, leave its
-generated Prometheus configuration alone; `ServiceMonitor` is the supported
-way to add the target. The Prometheus Operator must select ServiceMonitors
-across namespaces and use the `release: monitoring-stack` label. The example
-values file at [`helm/monitoring-values.yaml`](helm/monitoring-values.yaml)
-sets this explicitly. Re-run `scripts/install-monitoring.sh` after changing
-those values.
-
-For standalone Prometheus (without the Operator), add this job to its
-`scrape_configs` instead:
-
-```yaml
-- job_name: pulsecart
-  metrics_path: /metrics
-  scrape_interval: 5s
-  static_configs:
-    - targets: ["pulsecart-pulsecart.pulsecart.svc.cluster.local:8080"]
-      labels:
-        service: pulsecart
-        environment: demo
-```
+The ServiceMonitor is the scrape integration for this Helm deployment. The
+Prometheus Operator must select ServiceMonitors across namespaces and use the
+`release: monitoring-stack` label. The example values file at
+[`helm/monitoring-values.yaml`](helm/monitoring-values.yaml) sets this
+explicitly. Re-run `scripts/install-monitoring.sh` after changing those values.
 
 Open the app and monitoring UIs using port-forwards (run each in a separate
 terminal):
@@ -838,12 +734,6 @@ The default dashboard datasource UID is `prometheus`, matching the datasource
 provisioned by `kube-prometheus-stack`. If you change that datasource UID,
 update the dashboard's datasource references as well.
 
-If you run the app outside Compose and still want Prometheus to scrape it,
-point a scrape target at your host address (for example
-`host.docker.internal:8080` from a container) and adjust
-`apps/pulsecart/monitoring/prometheus/prometheus.yml`. The standard path is
-the Compose stack.
-
 ### Project layout
 
 ```
@@ -856,9 +746,12 @@ apps/pulsecart/
 │   ├── traffic.js      Built-in synthetic traffic generator
 │   └── info.js         Service name/version constants
 ├── public/index.html   Self-contained demo UI (no external assets)
+├── helm/pulsecart/
+│   ├── Chart.yaml
+│   ├── values.yaml
+│   └── templates/      Deployment, Service, ServiceMonitor, PrometheusRule
 ├── monitoring/
-│   ├── prometheus/prometheus.yml
-│   ├── prometheus/alerts.yml
+│   ├── alertmanager/AlertmanagerConfig.yaml
 │   └── grafana/
 │       ├── provisioning/datasources/prometheus.yml
 │       ├── provisioning/dashboards/dashboards.yml
@@ -868,7 +761,6 @@ apps/pulsecart/
 │   └── build-dashboard.mjs
 ├── test/app.test.js
 ├── Dockerfile
-├── docker-compose.yml
 └── package.json
 ```
 
@@ -884,24 +776,18 @@ Grafana's file provisioning re-reads changed dashboards every 10 seconds.
 
 ### Troubleshooting
 
-- **"port is already allocated"** — edit the host side of the port mappings in
-  `apps/pulsecart/docker-compose.yml`. If you change 9091/3001, update the UI's
-  service links (`SERVICE_PORTS` in `apps/pulsecart/public/index.html`) and the
-  dashboard links in the generator. 8080 is used by the UI and the app's own
-  Prometheus target uses the internal port, so only the host side matters for
-  that service.
+- **Local port is already in use** — choose a different local port in the
+  `kubectl port-forward` command. For example, use `8081:8080` instead of
+  `8080:8080` for the PulseCart service.
 - **Grafana home page is not the dashboard** — open **Dashboards → PulseCart →
   PulseCart · DevOps Monitoring Demo**. Anonymous Viewer access is enabled; if
   you need admin features, log in with `admin` / `admin`.
-- **Prometheus target is down** — check `docker compose ps` and
-  `docker compose logs --tail=100 app`, then `curl http://localhost:8080/healthz`.
+- **Prometheus target is down** — check the app pod, Service, endpoints, and
+  ServiceMonitor:
+  `kubectl --context kind-monitoring-lab -n pulsecart get pods,svc,endpoints,servicemonitors`.
 - **Panels say "No data"** — wait 15–30 seconds after startup. The alert rules
   need a 1-minute window plus their `for` duration, so they take longer than
-  panels to appear.
-- **Start clean** — `docker compose down -v && docker compose up -d --build`
-  removes Prometheus/Grafana volumes as well as containers. To reset just the
-  chaos mode, switch to **Nominal** in the UI or restart the app
-  (`docker compose restart app`).
+  panels to appear. In Prometheus, confirm `up{job="pulsecart"} == 1`.
 - **Metrics endpoint looks busy** — `/metrics` includes many Node.js default
   metrics. Use `curl -s http://localhost:8080/metrics | grep '^pulsecart_'` or
   query Prometheus directly.
@@ -910,6 +796,6 @@ Grafana's file provisioning re-reads changed dashboards every 10 seconds.
 
 This is a teaching/demo project, not production e-commerce. Grafana has
 anonymous read-only access and a default `admin`/`admin` login, order data is
-in memory, the "payment provider" is simulated, and there is no Alertmanager.
-Keep the stack on localhost or a trusted demo network and do not expose it to
-the public internet.
+in memory, and the "payment provider" is simulated. Alertmanager is provided
+by the Kubernetes monitoring stack. Keep the stack on localhost or a trusted
+demo network and do not expose it to the public internet.
