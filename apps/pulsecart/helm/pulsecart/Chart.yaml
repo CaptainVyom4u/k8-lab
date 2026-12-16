@@ -1,0 +1,6 @@
+apiVersion: v2
+name: pulsecart
+description: Instrumented demo storefront for Prometheus and Grafana
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

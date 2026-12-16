@@ -21,6 +21,8 @@ prometheus:
     replicas: 1
     retention: 3d
     retentionSize: "5GiB"
+    serviceMonitorSelectorNilUsesHelmValues: true
+    serviceMonitorNamespaceSelector: {}
     resources:
       requests:
         memory: 1Gi

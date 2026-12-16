@@ -1,0 +1,11 @@
+node_modules
+.npm
+.docker
+.tools
+.screenshots
+.chrome-*
+.git
+.env
+test
+*.log
+.DS_Store

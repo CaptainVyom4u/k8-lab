@@ -1,0 +1,29 @@
+# Dependencies and generated output
+node_modules/
+coverage/
+dist/
+
+# Local tool state and test artifacts
+.npm/
+.docker/
+.tools/
+.screenshots/
+.chrome-*/
+.chrome-home/
+playwright-report/
+test-results/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+
+# Logs, caches, and OS/editor temporary files
+*.log
+.cache/
+.DS_Store
+.AppleDouble
+Thumbs.db
+*.swp
+*.swo
+*~

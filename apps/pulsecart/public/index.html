@@ -1,0 +1,1892 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="PulseCart: an instrumented demo storefront for Prometheus and Grafana monitoring demos."
+    />
+    <title>PulseCart · DevOps Monitoring Demo</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%235eead4'/%3E%3Cpath d='M14 36h9l5-14 8 23 5-16h9' fill='none' stroke='%23061012' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #050912;
+        --panel: rgba(13, 22, 37, 0.82);
+        --panel-strong: #0b1423;
+        --line: rgba(137, 165, 204, 0.16);
+        --line-soft: rgba(137, 165, 204, 0.09);
+        --text: #e9f1fc;
+        --muted: #92a5bf;
+        --faint: #64758d;
+        --accent: #5eead4;
+        --accent-2: #a3e635;
+        --ok: #34d399;
+        --warn: #fbbf24;
+        --danger: #fb7185;
+        --violet: #c4b5fd;
+        --blue: #7dd3fc;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+          "Segoe UI", sans-serif;
+        --shadow: 0 28px 80px -36px rgba(0, 0, 0, 0.9);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        overflow-x: hidden;
+        background:
+          radial-gradient(1100px 620px at 50% -12%, rgba(56, 189, 248, 0.12), transparent 65%),
+          linear-gradient(180deg, #050912 0%, #060b15 55%, #050912 100%);
+        color: var(--text);
+        font-family: var(--sans);
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+        position: relative;
+      }
+
+      body::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        background-image:
+          linear-gradient(rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(148, 163, 184, 0.055) 1px, transparent 1px);
+        background-size: 64px 64px;
+        -webkit-mask-image: radial-gradient(ellipse 85% 55% at 50% 0%, #000 20%, transparent 80%);
+        mask-image: radial-gradient(ellipse 85% 55% at 50% 0%, #000 20%, transparent 80%);
+      }
+
+      .ambient {
+        position: fixed;
+        z-index: 0;
+        width: 420px;
+        height: 420px;
+        border-radius: 50%;
+        filter: blur(120px);
+        opacity: 0.22;
+        pointer-events: none;
+      }
+
+      .ambient-a {
+        top: 80px;
+        left: -180px;
+        background: #0ea5e9;
+      }
+
+      .ambient-b {
+        top: 280px;
+        right: -200px;
+        background: #14b8a6;
+      }
+
+      a {
+        color: inherit;
+      }
+
+      button {
+        font-family: inherit;
+      }
+
+      .wrap {
+        position: relative;
+        z-index: 1;
+        width: min(1180px, calc(100% - 40px));
+        margin-inline: auto;
+      }
+
+      /* ---------- Header ---------- */
+
+      .site-header {
+        position: relative;
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 22px 0 8px;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        text-decoration: none;
+        font-weight: 650;
+        letter-spacing: -0.015em;
+        flex-shrink: 0;
+      }
+
+      .brand-mark {
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        color: #04110f;
+        box-shadow: 0 0 34px rgba(94, 234, 212, 0.3);
+      }
+
+      .brand-name {
+        font-size: 16px;
+      }
+
+      .brand-sub {
+        margin-left: 2px;
+        padding-left: 11px;
+        border-left: 1px solid var(--line);
+        color: var(--faint);
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+
+      .top-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+      }
+
+      .nav-link {
+        padding: 8px 12px;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        color: var(--muted);
+        font-size: 13px;
+        text-decoration: none;
+        transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+      }
+
+      .nav-link:hover {
+        color: var(--text);
+        border-color: var(--line);
+        background: rgba(255, 255, 255, 0.035);
+      }
+
+      .nav-link--accent {
+        color: #04110f;
+        font-weight: 650;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        border-color: transparent;
+      }
+
+      .nav-link--accent:hover {
+        color: #04110f;
+        background: linear-gradient(135deg, #7df3e0, #b6ee60);
+        border-color: transparent;
+      }
+
+      /* ---------- Hero ---------- */
+
+      main {
+        position: relative;
+        z-index: 1;
+      }
+
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 1.12fr) minmax(360px, 0.88fr);
+        gap: 46px;
+        align-items: center;
+        padding: 46px 0 34px;
+      }
+
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0 0 14px;
+        color: var(--accent);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+      }
+
+      .pulse-dot {
+        display: inline-block;
+        flex: 0 0 auto;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--ok);
+        box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.4);
+        animation: pulse-ring 2.4s ease-out infinite;
+      }
+
+      @keyframes pulse-ring {
+        0% {
+          box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.38);
+        }
+        70% {
+          box-shadow: 0 0 0 7px rgba(52, 211, 153, 0);
+        }
+        100% {
+          box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+        }
+      }
+
+      h1 {
+        margin: 0 0 20px;
+        font-size: clamp(2.5rem, 4.6vw, 4.2rem);
+        font-weight: 650;
+        letter-spacing: -0.045em;
+        line-height: 1.03;
+      }
+
+      .grad {
+        color: transparent;
+        background: linear-gradient(100deg, var(--accent) 0%, var(--accent-2) 82%);
+        -webkit-background-clip: text;
+        background-clip: text;
+      }
+
+      .lede {
+        max-width: 58ch;
+        margin: 0 0 26px;
+        color: var(--muted);
+        font-size: 16.5px;
+        line-height: 1.68;
+      }
+
+      .cta-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 11px 16px;
+        border: 1px solid transparent;
+        border-radius: 11px;
+        font-size: 13px;
+        font-weight: 650;
+        line-height: 1.2;
+        text-decoration: none;
+        cursor: pointer;
+        transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease,
+          color 0.16s ease, filter 0.16s ease;
+      }
+
+      .btn:active {
+        transform: translateY(1px);
+      }
+
+      .btn-primary {
+        color: #04110f;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        box-shadow: 0 16px 40px -20px rgba(94, 234, 212, 0.65);
+      }
+
+      .btn-primary:hover {
+        filter: brightness(1.07);
+      }
+
+      .btn-ghost {
+        color: #cfe0f5;
+        border-color: var(--line);
+        background: rgba(255, 255, 255, 0.03);
+      }
+
+      .btn-ghost:hover {
+        color: var(--text);
+        border-color: rgba(148, 163, 184, 0.35);
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .btn-small {
+        padding: 8px 12px;
+        font-size: 12px;
+        border-radius: 9px;
+      }
+
+      .btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+        filter: none;
+      }
+
+      .hero-note {
+        margin: 16px 0 0;
+        color: var(--faint);
+        font-size: 12px;
+      }
+
+      .hero-note code,
+      .runbook code,
+      footer code {
+        padding: 1px 5px;
+        border: 1px solid var(--line-soft);
+        border-radius: 5px;
+        background: rgba(255, 255, 255, 0.055);
+        color: #cfe0f5;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+
+      /* ---------- Live telemetry card ---------- */
+
+      .telemetry {
+        position: relative;
+        overflow: hidden;
+        padding: 22px;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        background: linear-gradient(180deg, rgba(17, 28, 45, 0.92), rgba(9, 16, 28, 0.92));
+        box-shadow: var(--shadow);
+      }
+
+      .telemetry::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(circle at 100% 0%, rgba(94, 234, 212, 0.13), transparent 46%);
+      }
+
+      .telemetry > * {
+        position: relative;
+        z-index: 1;
+      }
+
+      .telemetry-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+
+      .telemetry-title {
+        display: block;
+        font-size: 14px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+
+      .telemetry-sub {
+        display: block;
+        margin-top: 2px;
+        color: var(--faint);
+        font-size: 11.5px;
+      }
+
+      .live-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 9px;
+        border: 1px solid rgba(52, 211, 153, 0.24);
+        border-radius: 999px;
+        background: rgba(52, 211, 153, 0.08);
+        color: #a7f3d0;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      .live-chip.is-offline {
+        color: #ffd0d6;
+        border-color: rgba(251, 113, 133, 0.3);
+        background: rgba(251, 113, 133, 0.1);
+      }
+
+      .live-chip.is-offline .pulse-dot {
+        background: var(--danger);
+        animation: none;
+      }
+
+      .stat-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1px;
+        overflow: hidden;
+        border: 1px solid var(--line-soft);
+        border-radius: 15px;
+        background: var(--line-soft);
+      }
+
+      .stat {
+        padding: 15px 16px;
+        background: var(--panel-strong);
+      }
+
+      .stat-label {
+        margin-bottom: 5px;
+        color: var(--muted);
+        font-size: 10.5px;
+        font-weight: 650;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+
+      .stat-value {
+        overflow: hidden;
+        color: #f3f8ff;
+        font-size: 26px;
+        font-weight: 650;
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .stat-value--warn {
+        color: var(--warn);
+      }
+
+      .stat-value--bad {
+        color: var(--danger);
+      }
+
+      .stat-sub {
+        min-height: 17px;
+        margin-top: 4px;
+        overflow: hidden;
+        color: var(--faint);
+        font-size: 11px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .telemetry-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 14px;
+        margin-top: 16px;
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+
+      .telemetry-foot strong {
+        color: #cfe0f5;
+        font-weight: 600;
+      }
+
+      .traffic-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .traffic-chip::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--blue);
+      }
+
+      /* ---------- Panels ---------- */
+
+      .panel {
+        padding: 24px;
+        margin-top: 18px;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        background: linear-gradient(180deg, rgba(13, 22, 37, 0.84), rgba(8, 14, 25, 0.84));
+        box-shadow: 0 18px 54px rgba(0, 0, 0, 0.22);
+        -webkit-backdrop-filter: blur(14px);
+        backdrop-filter: blur(14px);
+      }
+
+      .section-heading {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+
+      .section-heading .eyebrow {
+        margin-bottom: 7px;
+        color: var(--muted);
+        font-size: 10.5px;
+        letter-spacing: 0.14em;
+      }
+
+      h2 {
+        margin: 0;
+        font-size: 23px;
+        font-weight: 630;
+        letter-spacing: -0.028em;
+        line-height: 1.2;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        border: 1px solid var(--mode-border, var(--line));
+        border-radius: 999px;
+        background: var(--mode-bg, rgba(255, 255, 255, 0.04));
+        color: var(--mode-color, var(--muted));
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.07em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      .badge::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      .badge-neutral {
+        color: var(--muted);
+        border-color: var(--line);
+        background: rgba(255, 255, 255, 0.03);
+        letter-spacing: 0.04em;
+        text-transform: none;
+        font-weight: 600;
+      }
+
+      .badge-neutral::before {
+        display: none;
+      }
+
+      .chaos-card[data-mode="normal"],
+      .badge[data-mode="normal"] {
+        --mode-color: #34d399;
+        --mode-bg: rgba(52, 211, 153, 0.1);
+        --mode-border: rgba(52, 211, 153, 0.45);
+      }
+
+      .chaos-card[data-mode="slow"],
+      .badge[data-mode="slow"] {
+        --mode-color: #fbbf24;
+        --mode-bg: rgba(251, 191, 36, 0.1);
+        --mode-border: rgba(251, 191, 36, 0.45);
+      }
+
+      .chaos-card[data-mode="error_storm"],
+      .badge[data-mode="error_storm"] {
+        --mode-color: #fb7185;
+        --mode-bg: rgba(251, 113, 133, 0.1);
+        --mode-border: rgba(251, 113, 133, 0.45);
+      }
+
+      .chaos-card[data-mode="payment_outage"],
+      .badge[data-mode="payment_outage"] {
+        --mode-color: #c4b5fd;
+        --mode-bg: rgba(196, 181, 253, 0.1);
+        --mode-border: rgba(196, 181, 253, 0.45);
+      }
+
+      .chaos-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .chaos-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 11px;
+        width: 100%;
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.025);
+        color: inherit;
+        text-align: left;
+        cursor: pointer;
+        transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease,
+          box-shadow 0.16s ease;
+      }
+
+      .chaos-card:hover:not(:disabled) {
+        transform: translateY(-1px);
+        border-color: rgba(148, 163, 184, 0.34);
+        background: rgba(255, 255, 255, 0.05);
+      }
+
+      .chaos-card:focus-visible,
+      .btn:focus-visible,
+      .btn-buy:focus-visible,
+      .fault-dismiss:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+
+      .chaos-card:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+
+      .chaos-card.is-active {
+        border-color: var(--mode-border);
+        background: var(--mode-bg);
+        box-shadow: 0 12px 34px -24px var(--mode-color);
+      }
+
+      .mode-icon {
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        width: 28px;
+        height: 28px;
+        border: 1px solid var(--line-soft);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.04);
+        transition: background 0.16s ease, border-color 0.16s ease;
+      }
+
+      .chaos-card.is-active .mode-icon {
+        border-color: var(--mode-border);
+        background: var(--mode-bg);
+      }
+
+      .mode-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--mode-color);
+        box-shadow: 0 0 12px var(--mode-color);
+      }
+
+      .mode-body {
+        display: block;
+        min-width: 0;
+      }
+
+      .mode-label {
+        display: block;
+        font-size: 13px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+
+      .mode-desc {
+        display: block;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 11.5px;
+        line-height: 1.48;
+      }
+
+      .hint {
+        margin: 14px 0 0;
+        color: var(--faint);
+        font-size: 11.5px;
+        line-height: 1.55;
+      }
+
+      /* ---------- Fault banner ---------- */
+
+      .fault-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px 16px;
+        margin-top: 16px;
+        padding: 13px 16px;
+        border: 1px solid rgba(251, 113, 133, 0.34);
+        border-radius: 14px;
+        background: linear-gradient(90deg, rgba(251, 113, 133, 0.14), rgba(251, 113, 133, 0.035));
+        color: #ffd9df;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      .fault-banner[hidden] {
+        display: none;
+      }
+
+      .fault-banner strong {
+        color: #fff1f3;
+        font-weight: 650;
+      }
+
+      .fault-dismiss {
+        flex: 0 0 auto;
+        padding: 7px 11px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.07);
+        color: #fff1f3;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.16s ease, border-color 0.16s ease;
+      }
+
+      .fault-dismiss:hover:not(:disabled) {
+        border-color: rgba(255, 255, 255, 0.34);
+        background: rgba(255, 255, 255, 0.13);
+      }
+
+      .fault-dismiss:disabled {
+        opacity: 0.5;
+        cursor: wait;
+      }
+
+      /* ---------- Products ---------- */
+
+      .product-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .product-card {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.024);
+        transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+      }
+
+      .product-card:hover {
+        transform: translateY(-2px);
+        border-color: rgba(94, 234, 212, 0.28);
+        background: rgba(255, 255, 255, 0.036);
+      }
+
+      .product-art {
+        display: grid;
+        place-items: center;
+        height: 112px;
+        border-bottom: 1px solid var(--line-soft);
+        background:
+          radial-gradient(circle at 50% 25%, rgba(94, 234, 212, 0.13), transparent 62%),
+          linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0));
+        font-size: 46px;
+        line-height: 1;
+      }
+
+      .product-body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        padding: 15px 16px 16px;
+      }
+
+      .product-category {
+        margin-bottom: 5px;
+        color: var(--accent);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+      }
+
+      .product-name {
+        margin: 0 0 6px;
+        font-size: 15px;
+        font-weight: 620;
+        letter-spacing: -0.015em;
+        line-height: 1.3;
+      }
+
+      .product-blurb {
+        margin: 0 0 16px;
+        color: var(--muted);
+        font-size: 12.5px;
+        line-height: 1.52;
+      }
+
+      .product-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: auto;
+      }
+
+      .price {
+        font-size: 16px;
+        font-weight: 650;
+        letter-spacing: -0.025em;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .btn-buy {
+        min-width: 90px;
+        padding: 8px 11px;
+        border: 1px solid rgba(94, 234, 212, 0.27);
+        border-radius: 9px;
+        background: rgba(94, 234, 212, 0.095);
+        color: #a7f3e8;
+        font-size: 12px;
+        font-weight: 650;
+        text-align: center;
+        cursor: pointer;
+        transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+      }
+
+      .btn-buy:hover:not(:disabled) {
+        border-color: rgba(94, 234, 212, 0.5);
+        background: rgba(94, 234, 212, 0.16);
+        color: #d5fbf5;
+      }
+
+      .btn-buy:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+
+      .product-error {
+        margin: 14px 0 0;
+        padding: 11px 13px;
+        border: 1px solid rgba(251, 113, 133, 0.28);
+        border-radius: 11px;
+        background: rgba(251, 113, 133, 0.08);
+        color: #ffd0d6;
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+
+      .product-error[hidden] {
+        display: none;
+      }
+
+      .skeleton {
+        overflow: hidden;
+        border: 1px solid var(--line-soft);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.02);
+      }
+
+      .skeleton-art {
+        height: 112px;
+        background: rgba(148, 163, 184, 0.07);
+      }
+
+      .skeleton-body {
+        display: grid;
+        gap: 9px;
+        padding: 16px;
+      }
+
+      .skeleton-line {
+        height: 10px;
+        border-radius: 999px;
+        background: linear-gradient(
+          90deg,
+          rgba(148, 163, 184, 0.08) 25%,
+          rgba(148, 163, 184, 0.16) 50%,
+          rgba(148, 163, 184, 0.08) 75%
+        );
+        background-size: 200% 100%;
+        animation: shimmer 1.5s linear infinite;
+      }
+
+      .skeleton-line--short {
+        width: 38%;
+      }
+
+      .skeleton-line--wide {
+        width: 82%;
+      }
+
+      @keyframes shimmer {
+        to {
+          background-position: -200% 0;
+        }
+      }
+
+      /* ---------- Bottom grid ---------- */
+
+      .bottom-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+        gap: 18px;
+        align-items: stretch;
+      }
+
+      .bottom-grid .panel {
+        margin-top: 18px;
+      }
+
+      .runbook {
+        display: grid;
+        gap: 13px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .runbook li {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+      }
+
+      .runbook-num {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 26px;
+        height: 26px;
+        border: 1px solid rgba(94, 234, 212, 0.2);
+        border-radius: 8px;
+        background: rgba(94, 234, 212, 0.09);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .runbook strong {
+        display: block;
+        margin-bottom: 2px;
+        font-size: 13px;
+        font-weight: 620;
+      }
+
+      .runbook p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12.5px;
+        line-height: 1.55;
+      }
+
+      .runbook a {
+        color: var(--accent);
+        text-decoration: none;
+        border-bottom: 1px solid rgba(94, 234, 212, 0.28);
+      }
+
+      .runbook a:hover {
+        border-bottom-color: var(--accent);
+      }
+
+      .feed {
+        display: grid;
+        max-height: 302px;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        list-style: none;
+        scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+      }
+
+      .event {
+        display: grid;
+        grid-template-columns: 62px minmax(0, 1fr);
+        gap: 10px;
+        padding: 9px 2px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.075);
+        font-size: 12.5px;
+      }
+
+      .event:last-child {
+        border-bottom: 0;
+      }
+
+      .event-time {
+        padding-top: 2px;
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .event-msg {
+        color: #cbd8e9;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+
+      .event-msg::before {
+        content: "";
+        display: inline-block;
+        width: 5px;
+        height: 5px;
+        margin-right: 7px;
+        border-radius: 50%;
+        background: var(--blue);
+        vertical-align: 2px;
+      }
+
+      .event-ok .event-msg::before {
+        background: var(--ok);
+      }
+
+      .event-warn .event-msg::before {
+        background: var(--warn);
+      }
+
+      .event-error .event-msg::before {
+        background: var(--danger);
+      }
+
+      .empty-feed {
+        padding: 10px 0;
+        color: var(--faint);
+        font-size: 12.5px;
+      }
+
+      /* ---------- Footer ---------- */
+
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px 18px;
+        padding: 28px 0 46px;
+        color: var(--faint);
+        font-size: 12px;
+      }
+
+      footer .port-hint {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+
+      /* ---------- Responsive ---------- */
+
+      @media (max-width: 1020px) {
+        .hero {
+          grid-template-columns: 1fr;
+          gap: 30px;
+          padding-top: 32px;
+        }
+
+        .telemetry {
+          max-width: 640px;
+        }
+
+        .chaos-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .product-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .bottom-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 660px) {
+        .wrap {
+          width: calc(100% - 28px);
+        }
+
+        .site-header {
+          align-items: flex-start;
+          flex-direction: column;
+          padding-top: 18px;
+        }
+
+        .top-links {
+          justify-content: flex-start;
+        }
+
+        .brand-sub {
+          display: none;
+        }
+
+        .hero {
+          padding-top: 26px;
+        }
+
+        h1 {
+          font-size: clamp(2.25rem, 12vw, 3rem);
+        }
+
+        .lede {
+          font-size: 15px;
+        }
+
+        .panel {
+          padding: 18px;
+          border-radius: 18px;
+        }
+
+        .section-heading {
+          flex-wrap: wrap;
+        }
+
+        .chaos-grid,
+        .product-grid {
+          grid-template-columns: 1fr;
+        }
+
+        h2 {
+          font-size: 20px;
+        }
+
+        .stat {
+          padding: 13px;
+        }
+
+        .stat-value {
+          font-size: 23px;
+        }
+
+        .product-art {
+          height: 96px;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          scroll-behavior: auto !important;
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="ambient ambient-a" aria-hidden="true"></div>
+    <div class="ambient ambient-b" aria-hidden="true"></div>
+
+    <header class="site-header wrap">
+      <a class="brand" href="/" aria-label="PulseCart home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+            <path
+              d="M3 13h4l2-6 4 11 3-8h5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </span>
+        <span class="brand-name">PulseCart</span>
+        <span class="brand-sub">monitoring demo</span>
+      </a>
+      <nav class="top-links" aria-label="Monitoring links">
+        <a class="nav-link" href="/metrics" target="_blank" rel="noreferrer">Raw metrics ↗</a>
+        <a
+          class="nav-link"
+          href="http://localhost:9091/"
+          data-service="prometheus"
+          data-path="/"
+          target="_blank"
+          rel="noreferrer"
+          >Prometheus ↗</a
+        >
+        <a
+          class="nav-link nav-link--accent"
+          href="http://localhost:3001/"
+          data-service="grafana"
+          data-path="/"
+          target="_blank"
+          rel="noreferrer"
+          >Open Grafana ↗</a
+        >
+      </nav>
+    </header>
+
+    <main class="wrap">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="pulse-dot"></span> Live observability playground</p>
+          <h1 id="hero-title">Ship the feature.<br /><span class="grad">Watch it behave.</span></h1>
+          <p class="lede">
+            PulseCart instruments every request, order and payment — then lets you break things
+            on purpose. Open Grafana, inject a fault, and watch latency, error rates and alerts
+            react in real time.
+          </p>
+          <div class="cta-row">
+            <a
+              class="btn btn-primary"
+              href="http://localhost:3001/"
+              data-service="grafana"
+              data-path="/"
+              target="_blank"
+              rel="noreferrer"
+              >Open Grafana dashboard</a
+            >
+            <a class="btn btn-ghost" href="/metrics" target="_blank" rel="noreferrer"
+              >Inspect raw metrics</a
+            >
+          </div>
+          <p class="hero-note">
+            Built-in synthetic traffic is already shopping. Every storefront request is
+            instrumented with Prometheus and scraped every 5 seconds.
+          </p>
+        </div>
+
+        <aside class="telemetry" aria-label="Live service telemetry">
+          <div class="telemetry-head">
+            <div>
+              <span class="telemetry-title">Service telemetry</span>
+              <span class="telemetry-sub">cumulative since process start</span>
+            </div>
+            <span class="live-chip" id="connection-chip">
+              <span class="pulse-dot"></span>
+              <span id="connection-label">Live</span>
+            </span>
+          </div>
+          <div class="stat-grid">
+            <div class="stat">
+              <div class="stat-label">Requests</div>
+              <div class="stat-value" id="stat-requests">—</div>
+              <div class="stat-sub">instrumented HTTP</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">5xx ratio</div>
+              <div class="stat-value" id="stat-errors">—</div>
+              <div class="stat-sub" id="stat-errors-sub">loading…</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">Orders confirmed</div>
+              <div class="stat-value" id="stat-orders">—</div>
+              <div class="stat-sub" id="stat-orders-sub">loading…</div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">Revenue</div>
+              <div class="stat-value" id="stat-revenue">—</div>
+              <div class="stat-sub">confirmed orders</div>
+            </div>
+          </div>
+          <div class="telemetry-foot">
+            <span>Uptime <strong id="stat-uptime">—</strong></span>
+            <span class="traffic-chip" id="traffic-chip">Synthetic traffic</span>
+          </div>
+        </aside>
+      </section>
+
+      <div class="fault-banner" id="fault-banner" role="status" hidden>
+        <span><strong>Fault injected:</strong> <span id="fault-text"></span></span>
+        <button class="fault-dismiss" id="recover-button" type="button">Return to nominal</button>
+      </div>
+
+      <section class="panel" aria-labelledby="chaos-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Chaos engineering</p>
+            <h2 id="chaos-title">Inject a failure, watch the signal</h2>
+          </div>
+          <span class="badge" id="chaos-badge" data-mode="normal">Nominal</span>
+        </div>
+        <div class="chaos-grid" id="chaos-grid" role="group" aria-label="Chaos mode">
+          <button
+            class="chaos-card is-active"
+            type="button"
+            data-mode="normal"
+            aria-pressed="true"
+          >
+            <span class="mode-icon" aria-hidden="true"><span class="mode-dot"></span></span>
+            <span class="mode-body">
+              <span class="mode-label">Nominal</span>
+              <span class="mode-desc">Happy path. All endpoints and the payment provider behave normally.</span>
+            </span>
+          </button>
+          <button class="chaos-card" type="button" data-mode="slow" aria-pressed="false">
+            <span class="mode-icon" aria-hidden="true"><span class="mode-dot"></span></span>
+            <span class="mode-body">
+              <span class="mode-label">Slow API</span>
+              <span class="mode-desc">API calls wait an extra 250–600 ms and payments take 600–1200 ms longer.</span>
+            </span>
+          </button>
+          <button class="chaos-card" type="button" data-mode="error_storm" aria-pressed="false">
+            <span class="mode-icon" aria-hidden="true"><span class="mode-dot"></span></span>
+            <span class="mode-body">
+              <span class="mode-label">Error storm</span>
+              <span class="mode-desc">About 40% of product and order traffic fails with HTTP 503.</span>
+            </span>
+          </button>
+          <button
+            class="chaos-card"
+            type="button"
+            data-mode="payment_outage"
+            aria-pressed="false"
+          >
+            <span class="mode-icon" aria-hidden="true"><span class="mode-dot"></span></span>
+            <span class="mode-body">
+              <span class="mode-label">Payment outage</span>
+              <span class="mode-desc">About 80% of payment attempts are declined with HTTP 502.</span>
+            </span>
+          </button>
+        </div>
+        <p class="hint">
+          The control plane and this telemetry feed stay exempt from injected faults, so you can
+          always switch back. Storefront traffic is real HTTP and gets scraped by Prometheus.
+        </p>
+      </section>
+
+      <section class="panel" aria-labelledby="products-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Storefront</p>
+            <h2 id="products-title">Developer gear</h2>
+          </div>
+          <button class="btn btn-ghost btn-small" id="refresh-products" type="button">
+            Reload products
+          </button>
+        </div>
+        <div class="product-grid" id="product-grid" aria-live="polite">
+          <article class="skeleton">
+            <div class="skeleton-art"></div>
+            <div class="skeleton-body">
+              <div class="skeleton-line skeleton-line--short"></div>
+              <div class="skeleton-line skeleton-line--wide"></div>
+              <div class="skeleton-line"></div>
+            </div>
+          </article>
+          <article class="skeleton">
+            <div class="skeleton-art"></div>
+            <div class="skeleton-body">
+              <div class="skeleton-line skeleton-line--short"></div>
+              <div class="skeleton-line skeleton-line--wide"></div>
+              <div class="skeleton-line"></div>
+            </div>
+          </article>
+          <article class="skeleton">
+            <div class="skeleton-art"></div>
+            <div class="skeleton-body">
+              <div class="skeleton-line skeleton-line--short"></div>
+              <div class="skeleton-line skeleton-line--wide"></div>
+              <div class="skeleton-line"></div>
+            </div>
+          </article>
+          <article class="skeleton">
+            <div class="skeleton-art"></div>
+            <div class="skeleton-body">
+              <div class="skeleton-line skeleton-line--short"></div>
+              <div class="skeleton-line skeleton-line--wide"></div>
+              <div class="skeleton-line"></div>
+            </div>
+          </article>
+          <article class="skeleton">
+            <div class="skeleton-art"></div>
+            <div class="skeleton-body">
+              <div class="skeleton-line skeleton-line--short"></div>
+              <div class="skeleton-line skeleton-line--wide"></div>
+              <div class="skeleton-line"></div>
+            </div>
+          </article>
+          <article class="skeleton">
+            <div class="skeleton-art"></div>
+            <div class="skeleton-body">
+              <div class="skeleton-line skeleton-line--short"></div>
+              <div class="skeleton-line skeleton-line--wide"></div>
+              <div class="skeleton-line"></div>
+            </div>
+          </article>
+        </div>
+        <p class="product-error" id="product-error" hidden></p>
+      </section>
+
+      <div class="bottom-grid">
+        <section class="panel" aria-labelledby="runbook-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Demo runbook</p>
+              <h2 id="runbook-title">Make the signals move</h2>
+            </div>
+          </div>
+          <ol class="runbook">
+            <li>
+              <span class="runbook-num">1</span>
+              <div>
+                <strong>Keep Grafana open</strong>
+                <p>
+                  The provisioned dashboard refreshes every 5 seconds. Built-in traffic is already
+                  generating requests, so panels fill in within a minute.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span class="runbook-num">2</span>
+              <div>
+                <strong>Inject a fault</strong>
+                <p>
+                  Pick <code>Slow API</code> for latency, <code>Error storm</code> for 5xx errors,
+                  or <code>Payment outage</code> to exercise the business metrics.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span class="runbook-num">3</span>
+              <div>
+                <strong>Wait for the alerts</strong>
+                <p>
+                  After roughly a minute, open the Prometheus
+                  <a
+                    href="http://localhost:9091/alerts"
+                    data-service="prometheus"
+                    data-path="/alerts"
+                    target="_blank"
+                    rel="noreferrer"
+                    >Alerts page</a
+                  >. p95 latency above 1s or a 5xx ratio above 15% fires a rule.
+                </p>
+              </div>
+            </li>
+            <li>
+              <span class="runbook-num">4</span>
+              <div>
+                <strong>Recover and compare</strong>
+                <p>
+                  Switch back to <code>Nominal</code>. Watch latency and errors fall on Grafana
+                  while the alert resolves.
+                </p>
+              </div>
+            </li>
+          </ol>
+        </section>
+
+        <section class="panel" aria-labelledby="feed-title">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Event stream</p>
+              <h2 id="feed-title">What just happened</h2>
+            </div>
+            <span class="badge badge-neutral" id="feed-count">0 events</span>
+          </div>
+          <ul class="feed" id="event-feed" aria-live="polite">
+            <li class="empty-feed">Waiting for the first event…</li>
+          </ul>
+        </section>
+      </div>
+    </main>
+
+    <footer class="wrap">
+      <span>PulseCart demo · Node.js + Prometheus + Grafana</span>
+      <span class="port-hint">
+        App <code>:8080</code>
+        <span aria-hidden="true">·</span>
+        Prometheus <code>:9091</code>
+        <span aria-hidden="true">·</span>
+        Grafana <code>:3001</code>
+      </span>
+    </footer>
+
+    <script>
+      (() => {
+        'use strict';
+
+        const SERVICE_PORTS = { prometheus: 9091, grafana: 3001 };
+        const MODE_META = {
+          normal: {
+            label: 'Nominal',
+            banner: '',
+            event: 'Chaos mode reset to Nominal',
+          },
+          slow: {
+            label: 'Slow API',
+            banner: 'API requests wait an extra 250–600 ms and payments take 600–1200 ms longer.',
+            event: 'Chaos mode set to Slow API — watch p95 latency',
+          },
+          error_storm: {
+            label: 'Error storm',
+            banner: 'About 40% of product and order requests are failing with HTTP 503.',
+            event: 'Chaos mode set to Error storm — watch 5xx rate',
+          },
+          payment_outage: {
+            label: 'Payment outage',
+            banner: 'About 80% of payment attempts are being declined with HTTP 502.',
+            event: 'Chaos mode set to Payment outage — watch order failures',
+          },
+        };
+        const currency = new Intl.NumberFormat('en-US', {
+          style: 'currency',
+          currency: 'USD',
+        });
+        const integer = new Intl.NumberFormat('en-US');
+
+        const state = {
+          connected: null,
+          chaosMode: 'normal',
+          busyModes: false,
+          loadingProducts: false,
+          productsLoaded: false,
+          statsInFlight: false,
+          events: [],
+        };
+
+        const $ = (selector) => document.querySelector(selector);
+
+        function formatMoney(cents) {
+          return currency.format((Number(cents) || 0) / 100);
+        }
+
+        function formatDuration(totalSeconds) {
+          const seconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+          if (seconds < 60) return `${seconds}s`;
+          const minutes = Math.floor(seconds / 60);
+          if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+          return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+        }
+
+        async function readJson(response) {
+          const text = await response.text();
+          if (!text) return null;
+          try {
+            return JSON.parse(text);
+          } catch {
+            return null;
+          }
+        }
+
+        function serviceHref(service, path) {
+          const port = SERVICE_PORTS[service];
+          if (!port) return path || '/';
+          return `${window.location.protocol}//${window.location.hostname}:${port}${path || '/'}`;
+        }
+
+        function rewriteServiceLinks() {
+          document.querySelectorAll('[data-service]').forEach((link) => {
+            const service = link.getAttribute('data-service');
+            const path = link.getAttribute('data-path') || '/';
+            if (SERVICE_PORTS[service]) link.setAttribute('href', serviceHref(service, path));
+          });
+        }
+
+        // ---------- Event feed ----------
+
+        function renderEvents() {
+          const feed = $('#event-feed');
+          feed.replaceChildren();
+
+          if (state.events.length === 0) {
+            const empty = document.createElement('li');
+            empty.className = 'empty-feed';
+            empty.textContent = 'Waiting for the first event…';
+            feed.append(empty);
+          } else {
+            for (const event of state.events) {
+              const item = document.createElement('li');
+              item.className = `event event-${event.tone}`;
+              const time = document.createElement('span');
+              time.className = 'event-time';
+              time.textContent = event.time.toLocaleTimeString([], { hour12: false });
+              const message = document.createElement('span');
+              message.className = 'event-msg';
+              message.textContent = event.message;
+              item.append(time, message);
+              feed.append(item);
+            }
+          }
+
+          const count = state.events.length;
+          $('#feed-count').textContent = `${count} event${count === 1 ? '' : 's'}`;
+        }
+
+        function addEvent(message, tone = 'info') {
+          state.events.unshift({ message, tone, time: new Date() });
+          state.events = state.events.slice(0, 25);
+          renderEvents();
+        }
+
+        // ---------- Chaos modes ----------
+
+        function updateChaosUi(mode) {
+          const safeMode = MODE_META[mode] ? mode : 'normal';
+          const meta = MODE_META[safeMode];
+          const badge = $('#chaos-badge');
+          badge.textContent = meta.label;
+          badge.dataset.mode = safeMode;
+
+          document.querySelectorAll('#chaos-grid .chaos-card').forEach((card) => {
+            const active = card.dataset.mode === safeMode;
+            card.classList.toggle('is-active', active);
+            card.setAttribute('aria-pressed', String(active));
+          });
+
+          const fault = safeMode !== 'normal';
+          $('#fault-banner').hidden = !fault;
+          if (fault) $('#fault-text').textContent = meta.banner;
+          state.chaosMode = safeMode;
+        }
+
+        function setModeControlsDisabled(disabled) {
+          document.querySelectorAll('#chaos-grid .chaos-card').forEach((card) => {
+            card.disabled = disabled;
+          });
+          $('#recover-button').disabled = disabled;
+        }
+
+        async function setChaosMode(mode) {
+          if (state.busyModes || mode === state.chaosMode) return;
+          if (!MODE_META[mode]) return;
+
+          state.busyModes = true;
+          setModeControlsDisabled(true);
+          try {
+            const response = await fetch('/api/chaos', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({ mode }),
+            });
+            const payload = await readJson(response);
+            if (!response.ok) {
+              throw new Error(payload?.error || `Request failed (${response.status})`);
+            }
+            const applied = payload?.mode ?? mode;
+            updateChaosUi(applied);
+            addEvent(MODE_META[applied]?.event || `Chaos mode set to ${applied}`, applied === 'normal' ? 'ok' : 'warn');
+            refreshStats();
+          } catch (error) {
+            addEvent(`Could not change chaos mode: ${error.message}`, 'error');
+          } finally {
+            state.busyModes = false;
+            setModeControlsDisabled(false);
+          }
+        }
+
+        // ---------- Telemetry ----------
+
+        function setConnection(connected) {
+          const previous = state.connected;
+          state.connected = connected;
+          const chip = $('#connection-chip');
+          chip.classList.toggle('is-offline', !connected);
+          $('#connection-label').textContent = connected ? 'Live' : 'Offline';
+          if (previous === false && connected) {
+            addEvent('Telemetry feed reconnected', 'ok');
+          }
+        }
+
+        function updateStats(stats) {
+          const telemetry = stats?.telemetry ?? {};
+          const requests = Number(telemetry.requestsTotal) || 0;
+          const serverErrors = Number(telemetry.serverErrors) || 0;
+          const errorRatio = requests > 0 ? (serverErrors / requests) * 100 : 0;
+
+          $('#stat-requests').textContent = integer.format(requests);
+
+          const errors = $('#stat-errors');
+          errors.textContent = `${errorRatio.toFixed(1)}%`;
+          errors.classList.toggle('stat-value--bad', errorRatio >= 5);
+          errors.classList.toggle('stat-value--warn', errorRatio > 0 && errorRatio < 5);
+          $('#stat-errors-sub').textContent =
+            serverErrors > 0
+              ? `${integer.format(serverErrors)} of ${integer.format(requests)} requests`
+              : 'no server errors yet';
+
+          $('#stat-orders').textContent = integer.format(Number(telemetry.ordersCreated) || 0);
+          const failedOrders = Number(telemetry.ordersFailed) || 0;
+          $('#stat-orders-sub').textContent =
+            failedOrders > 0
+              ? `${integer.format(failedOrders)} failed attempt${failedOrders === 1 ? '' : 's'}`
+              : 'no failed attempts';
+
+          $('#stat-revenue').textContent = formatMoney(telemetry.revenueCents);
+          $('#stat-uptime').textContent = formatDuration(stats?.uptimeSeconds);
+          $('#traffic-chip').textContent = stats?.trafficEnabled
+            ? 'Synthetic traffic on'
+            : 'Synthetic traffic off';
+          updateChaosUi(stats?.chaosMode);
+        }
+
+        async function refreshStats() {
+          if (state.statsInFlight) return;
+          state.statsInFlight = true;
+          try {
+            const response = await fetch('/api/stats', {
+              headers: { accept: 'application/json' },
+              cache: 'no-store',
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const stats = await response.json();
+            updateStats(stats);
+            setConnection(true);
+          } catch {
+            setConnection(false);
+          } finally {
+            state.statsInFlight = false;
+          }
+        }
+
+        // ---------- Products ----------
+
+        function renderProducts(products) {
+          const grid = $('#product-grid');
+          grid.replaceChildren();
+
+          for (const product of products) {
+            const card = document.createElement('article');
+            card.className = 'product-card';
+
+            const art = document.createElement('div');
+            art.className = 'product-art';
+            art.setAttribute('aria-hidden', 'true');
+            art.textContent = product.emoji || '📦';
+
+            const body = document.createElement('div');
+            body.className = 'product-body';
+
+            const category = document.createElement('div');
+            category.className = 'product-category';
+            category.textContent = product.category || 'Gear';
+
+            const name = document.createElement('h3');
+            name.className = 'product-name';
+            name.textContent = product.name;
+
+            const blurb = document.createElement('p');
+            blurb.className = 'product-blurb';
+            blurb.textContent = product.blurb || '';
+
+            const footer = document.createElement('div');
+            footer.className = 'product-footer';
+
+            const price = document.createElement('span');
+            price.className = 'price';
+            price.textContent = formatMoney(product.priceCents);
+
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn-buy';
+            button.dataset.productId = product.id;
+            button.textContent = 'Order now';
+            button.setAttribute('aria-label', `Order ${product.name}`);
+
+            footer.append(price, button);
+            body.append(category, name, blurb, footer);
+            card.append(art, body);
+            grid.append(card);
+          }
+        }
+
+        async function loadProducts() {
+          if (state.loadingProducts) return;
+          state.loadingProducts = true;
+          const refreshButton = $('#refresh-products');
+          const errorBox = $('#product-error');
+          refreshButton.disabled = true;
+          refreshButton.textContent = 'Loading…';
+          errorBox.hidden = true;
+
+          try {
+            const response = await fetch('/api/products', {
+              headers: { accept: 'application/json' },
+              cache: 'no-store',
+            });
+            const payload = await readJson(response);
+            if (!response.ok) {
+              throw new Error(payload?.error || `Request failed (${response.status})`);
+            }
+            if (!Array.isArray(payload?.products)) {
+              throw new Error('Unexpected response from /api/products');
+            }
+
+            renderProducts(payload.products);
+            if (!state.productsLoaded) {
+              state.productsLoaded = true;
+              addEvent(
+                `Storefront loaded · ${payload.products.length} products · telemetry feed live`,
+                'info',
+              );
+            }
+          } catch (error) {
+            errorBox.hidden = false;
+            errorBox.textContent = `Storefront unavailable: ${error.message}. Use “Reload products” to try again.`;
+            if (!state.productsLoaded) {
+              $('#product-grid').replaceChildren();
+            }
+            addEvent(`Product load failed: ${error.message}`, 'error');
+          } finally {
+            state.loadingProducts = false;
+            refreshButton.disabled = false;
+            refreshButton.textContent = 'Reload products';
+          }
+        }
+
+        async function placeOrder(productId, button) {
+          if (button.disabled) return;
+          button.disabled = true;
+          button.textContent = 'Processing…';
+
+          let outcome = 'Try again';
+          try {
+            const response = await fetch('/api/orders', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', accept: 'application/json' },
+              body: JSON.stringify({ productId, quantity: 1 }),
+            });
+            const payload = await readJson(response);
+            if (!response.ok) {
+              const detail = payload?.error || `Request failed (${response.status})`;
+              throw new Error(`${response.status} · ${detail}`);
+            }
+            const order = payload.order;
+            outcome = 'Ordered ✓';
+            addEvent(
+              `Order ${order.id} confirmed · ${order.productName} · ${formatMoney(order.totalCents)}`,
+              'ok',
+            );
+          } catch (error) {
+            addEvent(`Order failed: ${error.message}`, 'error');
+          } finally {
+            button.textContent = outcome;
+            refreshStats();
+            window.setTimeout(() => {
+              if (!button.isConnected) return;
+              button.textContent = 'Order now';
+              button.disabled = false;
+            }, 1600);
+          }
+        }
+
+        // ---------- Wiring ----------
+
+        rewriteServiceLinks();
+        renderEvents();
+        updateChaosUi('normal');
+
+        $('#chaos-grid').addEventListener('click', (event) => {
+          const card = event.target.closest('.chaos-card');
+          if (!card) return;
+          setChaosMode(card.dataset.mode);
+        });
+
+        $('#recover-button').addEventListener('click', () => setChaosMode('normal'));
+
+        $('#product-grid').addEventListener('click', (event) => {
+          const button = event.target.closest('.btn-buy');
+          if (!button) return;
+          placeOrder(button.dataset.productId, button);
+        });
+
+        $('#refresh-products').addEventListener('click', loadProducts);
+
+        refreshStats();
+        loadProducts();
+        window.setInterval(refreshStats, 2000);
+      })();
+    </script>
+  </body>
+</html>
