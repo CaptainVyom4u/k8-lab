@@ -1,0 +1,27 @@
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: pulsecart-notifications
+  namespace: pulsecart
+spec:
+  route:
+    receiver: pulsecart-slack
+    groupBy:
+      - alertname
+      - namespace
+      - service
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 4h
+    matchers:
+      - name: service
+        value: pulsecart
+        matchType: "="
+  receivers:
+    - name: pulsecart-slack
+      slackConfigs:
+        - apiURL:
+            name: pulsecart-notification-secrets
+            key: slack-webhook-url
+          channel: "#alerts"
+          sendResolved: true

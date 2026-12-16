@@ -427,7 +427,8 @@ alerts have a 30-second `for` clause, so expect roughly 60–90 seconds from
 injecting a fault to seeing a firing alert. Alerts are visible in Prometheus'
 UI. The Compose demo does not include Alertmanager, so it sends no
 notifications. The Kubernetes monitoring stack includes Alertmanager, but no
-notification receiver is configured by default.
+notification receiver is configured by default. See
+[Slack notifications](#slack-notifications) to configure one for PulseCart.
 
 #### Chaos modes
 
@@ -596,6 +597,75 @@ In Prometheus, open **Alerts** (`/alerts`) to see pending or firing alerts and
 **Rules** (`/rules`) to confirm that the PulseCart rule group was loaded.
 Alertmanager handles notifications and silences; it does not define or evaluate
 these rules.
+
+#### Slack notifications
+
+The optional
+[`AlertmanagerConfig`](apps/pulsecart/monitoring/alertmanager/AlertmanagerConfig.yaml)
+routes PulseCart alerts to Slack only. It is not applied automatically. Set its
+`channel` to the Slack channel you selected when creating the Incoming Webhook.
+
+The webhook URL must be stored in a Kubernetes Secret named
+`pulsecart-notification-secrets` in the `pulsecart` namespace. In Slack, copy
+the Incoming Webhook URL using Slack's **Copy** button. Keep it out of chat and
+Git. On macOS, the following reads the clipboard, validates the URL without
+printing it, and saves it in a private file. If the clipboard contains an
+unexpected character, it exits without saving:
+
+```bash
+umask 077
+mkdir -p "$HOME/.config/pulsecart"
+python3 <<'PY'
+from pathlib import Path
+import re
+import subprocess
+
+url = subprocess.check_output(["pbpaste"]).strip(b"\r\n")
+valid = re.fullmatch(
+    rb"https://hooks\.slack\.com/services/[^/\s]+/[^/\s]+/[^/\s]+",
+    url,
+)
+if not valid or any(byte < 32 or byte == 127 for byte in url):
+    raise SystemExit("Clipboard is not a clean Slack webhook URL; nothing was saved.")
+
+path = Path.home() / ".config/pulsecart/slack-webhook-url"
+path.parent.mkdir(parents=True, exist_ok=True)
+path.parent.chmod(0o700)
+path.write_bytes(url)
+path.chmod(0o600)
+print("Valid webhook URL saved privately; value not displayed.")
+PY
+```
+
+Create or update the Kubernetes Secret from that file. This command does not
+print the URL and can be rerun safely if you need to replace it:
+
+```bash
+kubectl --context kind-monitoring-lab -n pulsecart create secret generic \
+  pulsecart-notification-secrets \
+  --from-file=slack-webhook-url="$HOME/.config/pulsecart/slack-webhook-url" \
+  --dry-run=client -o yaml |
+kubectl --context kind-monitoring-lab apply -f -
+```
+
+To confirm the key exists without exposing its value:
+
+```bash
+kubectl --context kind-monitoring-lab -n pulsecart \
+  describe secret pulsecart-notification-secrets
+```
+
+Then redeploy PulseCart so alert rules include the namespace label used by
+Alertmanager's namespace-scoped routing, and apply the config:
+
+```bash
+./scripts/deploy-pulsecart.sh
+kubectl --context kind-monitoring-lab apply \
+  -f apps/pulsecart/monitoring/alertmanager/AlertmanagerConfig.yaml
+```
+
+Do not commit the Secret or actual webhook URL. The notification config is
+ready to apply after the Secret has been created.
 
 ### Load generator
 

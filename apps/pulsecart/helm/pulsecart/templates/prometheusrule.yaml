@@ -19,6 +19,7 @@ spec:
           labels:
             severity: critical
             service: pulsecart
+            namespace: {{ .Release.Namespace | quote }}
           annotations:
             summary: "PulseCart scrape target is down"
             description: "Prometheus has failed to scrape PulseCart for 20 seconds. The service may be stopped, crashing or unreachable."
@@ -33,6 +34,7 @@ spec:
           labels:
             severity: warning
             service: pulsecart
+            namespace: {{ .Release.Namespace | quote }}
           annotations:
             summary: "PulseCart 5xx error ratio is above 15%"
             description: '5xx responses are {{ "{{" }} $value | humanizePercentage {{ "}}" }} of instrumented requests over the last minute. Try an error storm or payment outage to reproduce this alert.'
@@ -47,6 +49,7 @@ spec:
           labels:
             severity: warning
             service: pulsecart
+            namespace: {{ .Release.Namespace | quote }}
           annotations:
             summary: "PulseCart p95 request latency is above 1 second"
             description: 'p95 request latency is {{ "{{" }} printf "%.2fs" $value {{ "}}" }} over the last minute. Slow API mode reproduces this alert.'
@@ -65,6 +68,7 @@ spec:
           labels:
             severity: warning
             service: pulsecart
+            namespace: {{ .Release.Namespace | quote }}
           annotations:
             summary: "PulseCart payment failure ratio is above 20%"
             description: '{{ "{{" }} $value | humanizePercentage {{ "}}" }} of payment attempts are failing. Payment outage mode reproduces this alert.'
