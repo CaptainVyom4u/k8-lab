@@ -219,19 +219,22 @@ prometheus-monitoring-prometheus-0          2/2     Running   0
 ### Prometheus
 
 ```bash
-kubectl port-forward svc/monitoring-kube-prometheus-prometheus 9090:9090 -n monitoring
+kubectl --context kind-monitoring-lab -n monitoring \
+  port-forward svc/monitoring-stack-kube-prom-prometheus 9091:9090
 ```
-Open: http://localhost:9090
+Open: http://localhost:9091
 
 Navigate to **Status → Targets** to see all scrape endpoints.
 
 ### Grafana
 
 ```bash
-kubectl port-forward svc/monitoring-grafana 3000:80 -n monitoring
+kubectl --context kind-monitoring-lab -n monitoring \
+  port-forward svc/monitoring-stack-grafana 3001:80
 ```
-Open: http://localhost:3000  
-Login: `admin` / `admin`
+Open: http://localhost:3001
+
+Login with the Grafana admin credentials configured for the monitoring release.
 
 Pre-built dashboards available under **Dashboards → Browse**:
 - Kubernetes / Compute Resources / Cluster
@@ -729,7 +732,7 @@ terminal):
 kubectl --context kind-monitoring-lab -n pulsecart \
   port-forward svc/pulsecart-pulsecart 8080:8080
 kubectl --context kind-monitoring-lab -n monitoring \
-  port-forward svc/monitoring-stack-kube-prometheus-prometheus 9091:9090
+  port-forward svc/monitoring-stack-kube-prom-prometheus 9091:9090
 kubectl --context kind-monitoring-lab -n monitoring \
   port-forward svc/monitoring-stack-grafana 3001:80
 ```
