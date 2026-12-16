@@ -21,6 +21,11 @@ serviceMonitor:
   additionalLabels:
     release: monitoring-stack
 
+prometheusRule:
+  enabled: true
+  additionalLabels:
+    release: monitoring-stack
+
 resources:
   requests:
     cpu: 100m

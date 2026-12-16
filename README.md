@@ -425,7 +425,9 @@ Give it about 30 seconds after startup for the first panels to populate.
 Timing is approximate: alert expressions use a 1-minute rate window and most
 alerts have a 30-second `for` clause, so expect roughly 60–90 seconds from
 injecting a fault to seeing a firing alert. Alerts are visible in Prometheus'
-UI; Alertmanager is intentionally not included, so no notifications are sent.
+UI. The Compose demo does not include Alertmanager, so it sends no
+notifications. The Kubernetes monitoring stack includes Alertmanager, but no
+notification receiver is configured by default.
 
 #### Chaos modes
 
@@ -554,9 +556,17 @@ the app process restarts.
 
 ### Alert rules
 
-Rules live in [`apps/pulsecart/monitoring/prometheus/alerts.yml`](apps/pulsecart/monitoring/prometheus/alerts.yml)
-and are loaded by Prometheus at startup. They are grouped under
-`pulsecart-golden-signals`.
+PulseCart keeps equivalent rule definitions for both deployment modes:
+
+- **Docker Compose:** [`apps/pulsecart/monitoring/prometheus/alerts.yml`](apps/pulsecart/monitoring/prometheus/alerts.yml)
+  is loaded by the Compose Prometheus configuration.
+- **Kubernetes:** the PulseCart Helm chart creates a `PrometheusRule` from
+  [`prometheusrule.yaml`](apps/pulsecart/helm/pulsecart/templates/prometheusrule.yaml).
+  Its `release: monitoring-stack` label matches the Prometheus Operator's rule
+  selector, so deploying PulseCart with `./scripts/deploy-pulsecart.sh` installs
+  the rules in the app namespace.
+
+Both define the `pulsecart-golden-signals` group:
 
 | Alert | Condition | For | Severity |
 | --- | --- | --- | --- |
@@ -575,6 +585,17 @@ Rule files are mounted read-only. After editing `alerts.yml`, restart
 Prometheus (`docker compose restart prometheus`). Prometheus is started with
 `--web.enable-lifecycle`, so `curl -X POST http://localhost:9091/-/reload` also
 works.
+
+For Kubernetes, redeploy the chart after changing the `PrometheusRule` template:
+
+```bash
+./scripts/deploy-pulsecart.sh
+```
+
+In Prometheus, open **Alerts** (`/alerts`) to see pending or firing alerts and
+**Rules** (`/rules`) to confirm that the PulseCart rule group was loaded.
+Alertmanager handles notifications and silences; it does not define or evaluate
+these rules.
 
 ### Load generator
 

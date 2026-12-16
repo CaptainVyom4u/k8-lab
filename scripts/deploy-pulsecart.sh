@@ -35,6 +35,8 @@ helm --kube-context "$CONTEXT" status "$MONITORING_RELEASE" -n monitoring >/dev/
   fail "Monitoring release '$MONITORING_RELEASE' is not installed in namespace monitoring. Run scripts/install-monitoring.sh first."
 kubectl --context "$CONTEXT" get crd servicemonitors.monitoring.coreos.com >/dev/null 2>&1 ||
   fail "ServiceMonitor CRD is missing. Install kube-prometheus-stack before PulseCart."
+kubectl --context "$CONTEXT" get crd prometheusrules.monitoring.coreos.com >/dev/null 2>&1 ||
+  fail "PrometheusRule CRD is missing. Install kube-prometheus-stack before PulseCart."
 
 echo "[pulsecart] Building ${IMAGE_NAME}:${IMAGE_TAG} from $APP_ROOT"
 docker build -t "${IMAGE_NAME}:${IMAGE_TAG}" "$APP_ROOT"
@@ -50,6 +52,7 @@ helm upgrade --install "$RELEASE_NAME" "$APP_ROOT/helm/pulsecart" \
   --set-string "image.repository=${IMAGE_NAME}" \
   --set-string "image.tag=${IMAGE_TAG}" \
   --set-string "serviceMonitor.additionalLabels.release=${MONITORING_RELEASE}" \
+  --set-string "prometheusRule.additionalLabels.release=${MONITORING_RELEASE}" \
   --wait \
   --timeout 5m
 
@@ -62,5 +65,5 @@ kubectl create configmap pulsecart-dashboard \
 kubectl --context "$CONTEXT" -n monitoring label configmap pulsecart-dashboard \
   grafana_dashboard=1 --overwrite
 
-kubectl --context "$CONTEXT" -n "$NAMESPACE" get pods,svc,servicemonitor
-echo "[pulsecart] Deployment complete. Check Prometheus for up{job=\"pulsecart\"} = 1 and Grafana Dashboards > General."
+kubectl --context "$CONTEXT" -n "$NAMESPACE" get pods,svc,servicemonitors,prometheusrules
+echo "[pulsecart] Deployment complete. Check up{job=\"pulsecart\"} = 1 and PulseCart alerts in Prometheus."

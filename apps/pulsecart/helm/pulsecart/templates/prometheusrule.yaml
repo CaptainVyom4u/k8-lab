@@ -1,0 +1,71 @@
+{{- if .Values.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "pulsecart.fullname" . }}
+  labels:
+    {{- include "pulsecart.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: pulsecart-golden-signals
+      interval: 5s
+      rules:
+        - alert: PulseCartDown
+          expr: up{job="pulsecart"} == 0
+          for: 20s
+          labels:
+            severity: critical
+            service: pulsecart
+          annotations:
+            summary: "PulseCart scrape target is down"
+            description: "Prometheus has failed to scrape PulseCart for 20 seconds. The service may be stopped, crashing or unreachable."
+
+        - alert: PulseCartHighErrorRate
+          expr: |
+            sum(rate(pulsecart_http_requests_total{status_code=~"5.."}[1m]))
+            /
+            sum(rate(pulsecart_http_requests_total[1m]))
+            > 0.15
+          for: 30s
+          labels:
+            severity: warning
+            service: pulsecart
+          annotations:
+            summary: "PulseCart 5xx error ratio is above 15%"
+            description: '5xx responses are {{ "{{" }} $value | humanizePercentage {{ "}}" }} of instrumented requests over the last minute. Try an error storm or payment outage to reproduce this alert.'
+
+        - alert: PulseCartHighLatency
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (rate(pulsecart_http_request_duration_seconds_bucket[1m]))
+            ) > 1
+          for: 30s
+          labels:
+            severity: warning
+            service: pulsecart
+          annotations:
+            summary: "PulseCart p95 request latency is above 1 second"
+            description: 'p95 request latency is {{ "{{" }} printf "%.2fs" $value {{ "}}" }} over the last minute. Slow API mode reproduces this alert.'
+
+        - alert: PulseCartPaymentOutage
+          expr: |
+            sum(rate(pulsecart_orders_failed_total{reason="payment_declined"}[1m]))
+            /
+            clamp_min(
+              sum(rate(pulsecart_orders_created_total[1m]))
+              +
+              sum(rate(pulsecart_orders_failed_total{reason="payment_declined"}[1m])),
+              1e-9
+            ) > 0.2
+          for: 30s
+          labels:
+            severity: warning
+            service: pulsecart
+          annotations:
+            summary: "PulseCart payment failure ratio is above 20%"
+            description: '{{ "{{" }} $value | humanizePercentage {{ "}}" }} of payment attempts are failing. Payment outage mode reproduces this alert.'
+{{- end }}

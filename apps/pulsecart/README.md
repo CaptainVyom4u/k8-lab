@@ -24,11 +24,12 @@ with the `monitoring-stack` release installed. From the repository root:
 ```
 
 The script builds the app image, loads it into Kind, installs or upgrades the
-PulseCart Helm release, and provisions its Grafana dashboard. Confirm the
-deployment with:
+PulseCart Helm release, and provisions its Grafana dashboard and Prometheus
+alert rules. Confirm the deployment with:
 
 ```bash
-kubectl --context kind-monitoring-lab -n pulsecart get pods,svc,servicemonitor
+kubectl --context kind-monitoring-lab -n pulsecart \
+  get pods,svc,servicemonitors,prometheusrules
 ```
 
 See the [repository README](../../README.md) for cluster setup, the full
