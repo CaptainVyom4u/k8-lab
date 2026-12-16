@@ -34,17 +34,5 @@ kubectl --context kind-monitoring-lab -n pulsecart \
 
 ## Slack notifications
 
-[`monitoring/alertmanager/AlertmanagerConfig.yaml`](monitoring/alertmanager/AlertmanagerConfig.yaml)
-routes PulseCart alerts to Slack. Its webhook URL is referenced from a
-Kubernetes Secret named `pulsecart-notification-secrets` in the `pulsecart`
-namespace; do not put the URL in this file or commit it to Git. Set `channel`
-to the Slack channel you selected when creating the Incoming Webhook.
-
-The AlertmanagerConfig uses the Secret key `slack-webhook-url`. See the
-[repository README's Slack notifications section](../../README.md#slack-notifications)
-for safe Secret creation and deployment steps. The alert rules include the
-`namespace` label needed for Alertmanager's default namespace-scoped routing.
-
-See the [repository README](../../README.md) for cluster setup, the full
-metrics/API reference, demo walkthrough, Prometheus/Grafana queries, and
-troubleshooting.
+See the [repository README's Slack notification setup](../../README.md#slack-notifications)
+for configuration and deployment steps.
