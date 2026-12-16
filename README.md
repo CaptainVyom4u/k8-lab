@@ -242,7 +242,8 @@ Pre-built dashboards available under **Dashboards → Browse**:
 ### Alertmanager
 
 ```bash
-kubectl port-forward svc/monitoring-kube-prometheus-alertmanager 9093:9093 -n monitoring
+kubectl --context kind-monitoring-lab -n monitoring \
+  port-forward svc/monitoring-stack-kube-prom-alertmanager 9093:9093
 ```
 Open: http://localhost:9093
 
