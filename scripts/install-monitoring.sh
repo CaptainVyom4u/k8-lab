@@ -7,7 +7,7 @@ RELEASE_NAME="monitoring-stack"
 
 CHART="prometheus-community/kube-prometheus-stack"
 CHART_VERSION="96.2.1"
-VALUES_FILE="$PROJECT_ROOT/helm/monitoring-values.yaml"
+VALUES_FILE="$PROJECT_ROOT/platform/observability/helm/monitoring-values.yaml"
 
 echo "======================================="
 echo "Installing Monitoring Stack in Cluster: $CLUSTER_NAME"
@@ -27,7 +27,7 @@ fi
 
 CONTEXT="kind-$CLUSTER_NAME"
 
-if [[ ! "$VALUES_FILE" ]]; then
+if [[ ! -f "$VALUES_FILE" ]]; then
     echo "Values file $VALUES_FILE not found!"
     exit 1
 fi

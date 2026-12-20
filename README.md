@@ -43,7 +43,7 @@ all the components you would operate in a real SRE environment.
 | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Latest | Container runtime for Kind nodes |
 | [Kind](https://kind.sigs.k8s.io/) | v0.24+ | Kubernetes IN Docker — local multi-node cluster |
 | [kubectl](https://kubernetes.io/docs/tasks/tools/) | v1.29+ | Kubernetes CLI |
-| [Helm](https://helm.sh/) | v3.x | Package manager — deploys the full stack in one command |
+| [Helm](https://helm.sh/) | v3.x | Package manager for the platform, app, and app-monitoring releases |
 | [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack) | Latest | Umbrella chart: Prometheus + Grafana + Alertmanager |
 | [Prometheus](https://prometheus.io/) | v2.x | Pull-based metrics collection and time-series storage |
 | [Grafana](https://grafana.com/) | v10.x | Dashboards and visualization |
@@ -78,16 +78,19 @@ Docker Desktop must be running with at least:
 ```
 k8-lab/
 ├── scripts/
-│   ├── create-cluster.sh      # Create the Kind cluster
-│   ├── cluster-status.sh      # Check cluster and pod health
-│   └── delete-cluster.sh      # Tear down the cluster
-├── kind/
-│   └── cluster.yaml           # Kind cluster definition (3-node)
-├── helm/
-│   └── monitoring-values.yaml # kube-prometheus-stack Helm values
+│   ├── create-cluster.sh
+│   ├── install-monitoring.sh
+│   ├── deploy-pulsecart.sh
+│   ├── deploy-pulsecart-monitoring.sh
+│   └── delete-cluster.sh
+├── environments/
+│   └── kind/cluster.yaml      # Local cluster configuration
+├── platform/observability/
+│   ├── helm/monitoring-values.yaml
+│   ├── helm/pulsecart-monitoring/  # PulseCart ServiceMonitor and PrometheusRule
+│   └── alertmanager/AlertmanagerConfig.yaml
 ├── apps/
-│   └── pulsecart/
-│       └── helm/pulsecart/    # PulseCart Helm chart
+│   └── pulsecart/             # App code and Helm chart
 └── README.md
 ```
 
@@ -97,7 +100,8 @@ k8-lab/
 
 ### Cluster Configuration
 
-A 3-node Kind cluster with custom pod and service subnets:
+The 3-node Kind cluster uses custom pod and service subnets configured in
+[`environments/kind/cluster.yaml`](environments/kind/cluster.yaml).
 
 ```yaml
 kind: Cluster
@@ -120,100 +124,83 @@ nodes:
 
 ---
 
-## Helm Configuration
+## Components and Helm releases
 
-The full stack is deployed using the `kube-prometheus-stack` chart.
-Key configuration from `helm/values.yaml`:
-
-```yaml
-# Grafana
-grafana:
-  enabled: true
-  adminUser: admin
-  adminPassword: admin
-  persistence:
-    enabled: false
-  resources:
-    requests: { memory: 128Mi, cpu: 100m }
-    limits:   { memory: 512Mi, cpu: 500m }
-
-# Prometheus
-prometheus:
-  enabled: true
-  prometheusSpec:
-    replicas: 1
-    retention: 3d
-    retentionSize: "5GiB"
-    resources:
-      requests: { memory: 1Gi,  cpu: 500m }
-      limits:   { memory: 2Gi,  cpu: 2    }
-
-# Alertmanager
-alertmanager:
-  enabled: true
-  alertmanagerSpec:
-    replicas: 1
-    resources:
-      requests: { memory: 128Mi, cpu: 100m }
-      limits:   { memory: 512Mi, cpu: 500m }
-
-# Exporters
-nodeExporter:
-  enabled: true      # DaemonSet — 1 pod per node
-
-kubeStateMetrics:
-  enabled: true      # Deployment — talks to K8s API
-
-prometheusOperator:
-  enabled: true
-```
+| Component | Configuration | Deployment |
+|---|---|---|
+| Kind environment | [`environments/kind/cluster.yaml`](environments/kind/cluster.yaml) | `scripts/create-cluster.sh` |
+| Observability platform (Prometheus, Grafana, Alertmanager) | [`platform/observability/helm/monitoring-values.yaml`](platform/observability/helm/monitoring-values.yaml) | `scripts/install-monitoring.sh` installs one `kube-prometheus-stack` release |
+| PulseCart app | [`apps/pulsecart/helm/pulsecart/`](apps/pulsecart/helm/pulsecart/) | `scripts/deploy-pulsecart.sh` installs the app only |
+| PulseCart monitoring integration | [`platform/observability/helm/pulsecart-monitoring/`](platform/observability/helm/pulsecart-monitoring/) | `scripts/deploy-pulsecart-monitoring.sh` installs its ServiceMonitor and PrometheusRule |
+| PulseCart alert routing | [`platform/observability/alertmanager/AlertmanagerConfig.yaml`](platform/observability/alertmanager/AlertmanagerConfig.yaml) | Apply after creating its Kubernetes Secret |
 
 ---
 
-## Getting Started
+## Three-day learning path
 
-### 1 — Create the cluster
+### Day 1 — Create a cluster and deploy Prometheus and Grafana
 
-```bash
-./scripts/create-cluster.sh
-```
-
-Spins up a 3-node Kind cluster with custom networking. Takes ~2–3 minutes.
-
-### 2 — Deploy the observability stack
+Create the cluster only if it does not already exist. The script deletes and
+recreates an existing cluster, so keep the guard:
 
 ```bash
-# Add the Prometheus community Helm repo
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo update
-
-# Deploy kube-prometheus-stack
-helm upgrade --install monitoring prometheus-community/kube-prometheus-stack \
-  --namespace monitoring \
-  --create-namespace \
-  --values helm/values.yaml
+if ! kind get clusters | grep -qx monitoring-lab; then
+  ./scripts/create-cluster.sh
+fi
 ```
 
-### 3 — Verify the deployment
+Install the observability stack:
 
 ```bash
-./scripts/cluster-status.sh
-
-# Or manually:
-kubectl get pods -n monitoring
-kubectl get svc  -n monitoring
+./scripts/install-monitoring.sh
+kubectl --context kind-monitoring-lab get nodes
+kubectl --context kind-monitoring-lab -n monitoring get pods,svc
 ```
 
-Expected output — all pods `Running`:
+This Helm release installs Prometheus, Grafana, Alertmanager, the Prometheus
+Operator, and the `ServiceMonitor`/`PrometheusRule` CRDs. The CRDs let you
+create app-specific monitoring resources later.
+
+### Day 2 — Deploy PulseCart
+
+```bash
+./scripts/deploy-pulsecart.sh
+kubectl --context kind-monitoring-lab -n pulsecart get pods,svc
 ```
-NAME                                        READY   STATUS    RESTARTS
-alertmanager-monitoring-alertmanager-0      2/2     Running   0
-monitoring-grafana-xxxx                     3/3     Running   0
-monitoring-kube-state-metrics-xxxx          1/1     Running   0
-monitoring-prometheus-node-exporter-xxxx    2/2     Running   0  ← per node
-monitoring-prometheus-node-exporter-yyyy    2/2     Running   0  ← per node
-prometheus-monitoring-prometheus-0          2/2     Running   0
+
+The app chart creates only the app Deployment and Service. In one terminal,
+forward its port:
+
+```bash
+kubectl --context kind-monitoring-lab -n pulsecart \
+  port-forward svc/pulsecart-pulsecart 8080:8080
 ```
+
+In another terminal, test its metrics endpoint before adding Prometheus
+discovery:
+
+```bash
+curl http://localhost:8080/metrics
+```
+
+### Day 3 — Add scraping, alert rules, and the dashboard
+
+```bash
+./scripts/deploy-pulsecart-monitoring.sh
+kubectl --context kind-monitoring-lab -n pulsecart \
+  get servicemonitors,prometheusrules
+```
+
+This installs PulseCart's `ServiceMonitor` and `PrometheusRule` as a separate
+Helm release, then provisions its Grafana dashboard. In Prometheus, check
+**Status → Targets** and query `up{job="pulsecart"}`. Open **Alerts** or
+**Rules** to confirm the alert rules loaded. The Day 1 stack must be installed
+first because it provides the CRDs and the Prometheus Operator that watches
+them.
+
+The `ServiceMonitor` selects PulseCart's Service and scrapes its named `http`
+port at `/metrics`. The `PrometheusRule` defines alert expressions over those
+scraped metrics.
 
 ---
 
@@ -343,17 +330,19 @@ Senior DevOps Engineer — Cloud Observability
 ## PulseCart application guide
 
 PulseCart is an instrumented storefront with built-in synthetic traffic and
-fault injection. Deploy it to the local Kind cluster using the Helm chart
-described below. The chart integrates it with the lab's Prometheus and Grafana.
+fault injection. Its app chart is independent of the observability platform;
+Day 3 adds the separate scrape, alert, and dashboard integration.
 
 ### What is in the box
 
 - **Instrumented service** — HTTP golden signals, business counters, histograms,
   gauges and Node.js/process default metrics.
-- **Prometheus** — scrapes the app every 5 seconds, retains 3 days of data,
-  and evaluates alert rules every 5 seconds.
-- **Grafana** — Prometheus datasource and the *PulseCart · DevOps Monitoring Demo*
-  dashboard are provisioned from files, so there is no manual setup.
+- **App Helm chart** — deploys the PulseCart Deployment and Service only.
+- **Monitoring Helm chart** — separately creates the ServiceMonitor and
+  PrometheusRule; the Day 3 helper also provisions the Grafana dashboard.
+- **Monitoring platform** — Prometheus scrapes every 5 seconds, retains 3 days
+  of data, and evaluates alert rules every 5 seconds. Grafana's Prometheus
+  datasource is provisioned by `kube-prometheus-stack`.
 - **Chaos controls** — switch fault modes from the UI or the API while you watch
   the metrics react. The control endpoints stay available during faults.
 - **Demo traffic** — enabled by default, with a mix of product reads and order
@@ -363,7 +352,8 @@ described below. The chart integrates it with the lab's Prometheus and Grafana.
 
 ### Demo walkthrough
 
-Give it about 30 seconds after startup for the first panels to populate.
+Complete Days 1–3 in the learning path first. Give it about 30 seconds after
+startup for the first panels to populate.
 
 1. **Open the UI and Grafana.** The UI is running built-in traffic; Grafana
    refreshes every 5 seconds. The top row shows request rate, 5xx error rate,
@@ -404,10 +394,11 @@ is exempt from injection, so you can always recover and the UI stays usable.
 
 ### Metrics reference
 
-All app metrics carry the default label `app="pulsecart"`. Prometheus labels
-scraped samples with `job="pulsecart"` and an `instance` identifying the pod
-endpoint. `route` labels are route templates (for example `/api/orders/:id`),
-never raw URLs or order IDs, to keep cardinality bounded.
+All app metrics carry the default label `app="pulsecart"`. After the Day 3
+ServiceMonitor is installed, Prometheus labels scraped samples with
+`job="pulsecart"` and an `instance` identifying the pod endpoint. `route`
+labels are route templates (for example `/api/orders/:id`), never raw URLs or
+order IDs, to keep cardinality bounded.
 
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
@@ -515,11 +506,11 @@ the app process restarts.
 
 ### Alert rules
 
-The PulseCart Helm chart creates a Kubernetes `PrometheusRule` from
-[`prometheusrule.yaml`](apps/pulsecart/helm/pulsecart/templates/prometheusrule.yaml).
-Its `release: monitoring-stack` label matches the Prometheus Operator's rule
-selector, so deploying PulseCart with `./scripts/deploy-pulsecart.sh` installs
-the rules in the app namespace.
+The separate PulseCart monitoring chart creates the `ServiceMonitor` and
+`PrometheusRule` from
+[`platform/observability/helm/pulsecart-monitoring/templates/`](platform/observability/helm/pulsecart-monitoring/templates/).
+Its `release: monitoring-stack` label matches the Prometheus Operator's
+selector. Deploy it after the app with `./scripts/deploy-pulsecart-monitoring.sh`.
 
 The `pulsecart-golden-signals` group defines:
 
@@ -530,10 +521,10 @@ The `pulsecart-golden-signals` group defines:
 | `PulseCartHighLatency` | p95 latency > 1s over 1m | 30s | warning |
 | `PulseCartPaymentOutage` | payment decline ratio > 20% over 1m | 30s | warning |
 
-Redeploy the chart after changing the `PrometheusRule` template:
+Redeploy the monitoring chart after changing the `PrometheusRule` template:
 
 ```bash
-./scripts/deploy-pulsecart.sh
+./scripts/deploy-pulsecart-monitoring.sh
 ```
 
 In Prometheus, open **Alerts** (`/alerts`) to see pending or firing alerts and
@@ -544,7 +535,7 @@ these rules.
 #### Slack notifications
 
 The optional
-[`AlertmanagerConfig`](apps/pulsecart/monitoring/alertmanager/AlertmanagerConfig.yaml)
+[`AlertmanagerConfig`](platform/observability/alertmanager/AlertmanagerConfig.yaml)
 routes PulseCart alerts to Slack only. It is not applied automatically. Set its
 `channel` to the Slack channel you selected when creating the Incoming Webhook.
 
@@ -598,13 +589,14 @@ kubectl --context kind-monitoring-lab -n pulsecart \
   describe secret pulsecart-notification-secrets
 ```
 
-Then redeploy PulseCart so alert rules include the namespace label used by
-Alertmanager's namespace-scoped routing, and apply the config:
+Then redeploy the PulseCart monitoring release so its rules include the
+namespace label used by Alertmanager's namespace-scoped routing, and apply the
+config:
 
 ```bash
-./scripts/deploy-pulsecart.sh
+./scripts/deploy-pulsecart-monitoring.sh
 kubectl --context kind-monitoring-lab apply \
-  -f apps/pulsecart/monitoring/alertmanager/AlertmanagerConfig.yaml
+  -f platform/observability/alertmanager/AlertmanagerConfig.yaml
 ```
 
 Do not commit the Secret or actual webhook URL. The notification config is
@@ -627,90 +619,68 @@ chaos run.
 
 ### Deploy to the local Kind cluster with Helm
 
-The Helm chart deploys one PulseCart pod and a ClusterIP Service. It also
-creates a ServiceMonitor for the `/metrics` endpoint, which is discovered by
-the `kube-prometheus-stack` release in the Kubernetes observability lab. The
-chart defaults assume that stack is installed in namespace `monitoring` with
-Helm release name `monitoring-stack`.
+The PulseCart app chart deploys the app independently. Its ServiceMonitor,
+PrometheusRule, and Grafana dashboard are deployed separately on Day 3.
 
 You need Docker Desktop (or another running Docker engine), `kind`, `kubectl`,
-and Helm installed.
+and Helm installed. Day 2 only requires the cluster; install the monitoring
+platform on Day 1 before proceeding to Day 3.
 
-#### 1. Create the cluster and install monitoring
+#### Day 2: build the app and install its Helm release
 
-The cluster and monitoring setup live at the root of this repository. Create
-the cluster only if it does not already exist. The script deletes and
-recreates the cluster when it finds an existing one.
+Run from the repository root. The helper script builds and loads the image,
+then installs only the PulseCart Deployment and Service:
 
 ```bash
-cd /path/to/k8s-lab
-if ! kind get clusters | grep -qx monitoring-lab; then
-  ./scripts/create-cluster.sh
-fi
+./scripts/deploy-pulsecart.sh
 ```
 
-Install the Prometheus Operator, Prometheus, and Grafana stack:
+To see the underlying Helm commands, build and load the image, then install
+the app chart:
 
 ```bash
-cd /path/to/k8s-lab
-./scripts/install-monitoring.sh
-kubectl --context kind-monitoring-lab -n monitoring get pods
-```
-
-Wait until the monitoring pods are ready before proceeding. The install script
-uses `helm/monitoring-values.yaml`, which configures Prometheus to discover
-ServiceMonitors across namespaces.
-
-#### 2. Build and load PulseCart
-
-Run these commands from the PulseCart directory so Docker uses its
-`Dockerfile`:
-
-```bash
-cd /path/to/k8s-lab/apps/pulsecart
+cd apps/pulsecart
 docker build -t pulsecart:1.0.0 .
 kind load docker-image pulsecart:1.0.0 --name monitoring-lab
-```
-
-#### 3. Install or upgrade the Helm release
-
-```bash
 helm upgrade --install pulsecart ./helm/pulsecart \
   --kube-context kind-monitoring-lab \
   --namespace pulsecart --create-namespace \
+  --set image.tag=1.0.0 \
   --wait
 ```
 
-Helm creates the `pulsecart` namespace, a Deployment, a ClusterIP Service, and
-a ServiceMonitor. Check that the pod is ready and the monitor exists:
+The app chart creates the namespace, Deployment, and ClusterIP Service. It
+does not create monitoring resources. Verify the app:
 
 ```bash
-kubectl --context kind-monitoring-lab -n pulsecart get pods,svc,servicemonitor
+kubectl --context kind-monitoring-lab -n pulsecart get pods,svc
 ```
 
-For later app code changes, build and load a new image tag, then upgrade using
-that same tag, for example:
+#### Day 3: install the monitoring integration
+
+The helper installs the separate monitoring chart and provisions the dashboard:
 
 ```bash
-docker build -t pulsecart:1.0.1 .
-kind load docker-image pulsecart:1.0.1 --name monitoring-lab
-helm upgrade pulsecart ./helm/pulsecart \
+cd /path/to/k8s-lab
+./scripts/deploy-pulsecart-monitoring.sh
+```
+
+For Helm-only installation of the ServiceMonitor and PrometheusRule:
+
+```bash
+helm upgrade --install pulsecart-monitoring \
+  ./platform/observability/helm/pulsecart-monitoring \
   --kube-context kind-monitoring-lab \
-  --namespace pulsecart \
-  --set image.tag=1.0.1 \
+  --namespace pulsecart --create-namespace \
+  --set-string app.release=pulsecart \
+  --set-string monitoring.release=monitoring-stack \
   --wait
 ```
 
-The ServiceMonitor is labeled `release: monitoring-stack` to match the
-Prometheus Operator selector. Keep this value aligned with the actual Helm
-release name if you installed the monitoring stack under a different name.
-See the app's chart values in [`apps/pulsecart/helm/pulsecart/values.yaml`](apps/pulsecart/helm/pulsecart/values.yaml).
-
-The ServiceMonitor is the scrape integration for this Helm deployment. The
-Prometheus Operator must select ServiceMonitors across namespaces and use the
-`release: monitoring-stack` label. The example values file at
-[`helm/monitoring-values.yaml`](helm/monitoring-values.yaml) sets this
-explicitly. Re-run `scripts/install-monitoring.sh` after changing those values.
+The monitoring chart selects the app Service using its name and release labels.
+Its `release` label must match the Prometheus Helm release; the default is
+`monitoring-stack`. The platform values configure Prometheus to discover
+ServiceMonitors across namespaces.
 
 Open the app and monitoring UIs using port-forwards (run each in a separate
 terminal):
@@ -726,9 +696,8 @@ kubectl --context kind-monitoring-lab -n monitoring \
 
 In Prometheus, check **Status → Targets** for the `serviceMonitor/pulsecart/...`
 target, or query `up{job="pulsecart"}` and
-`pulsecart_http_requests_total`. The deploy script provisions the dashboard in
-Grafana under **Dashboards → General**. If the dashboard ConfigMap is missing,
-rerun `./scripts/deploy-pulsecart.sh` from the repository root.
+`pulsecart_http_requests_total`. The Day 3 helper provisions the dashboard in
+Grafana under **Dashboards → General**.
 
 The default dashboard datasource UID is `prometheus`, matching the datasource
 provisioned by `kube-prometheus-stack`. If you change that datasource UID,
@@ -749,13 +718,9 @@ apps/pulsecart/
 ├── helm/pulsecart/
 │   ├── Chart.yaml
 │   ├── values.yaml
-│   └── templates/      Deployment, Service, ServiceMonitor, PrometheusRule
+│   └── templates/      Deployment and Service
 ├── monitoring/
-│   ├── alertmanager/AlertmanagerConfig.yaml
-│   └── grafana/
-│       ├── provisioning/datasources/prometheus.yml
-│       ├── provisioning/dashboards/dashboards.yml
-│       └── dashboards/pulsecart.json
+│   └── grafana/dashboards/pulsecart.json
 ├── scripts/
 │   ├── load.js
 │   └── build-dashboard.mjs
@@ -772,7 +737,8 @@ Edit the panel definitions there and run:
 npm run dashboard:build
 ```
 
-Grafana's file provisioning re-reads changed dashboards every 10 seconds.
+Then rerun `./scripts/deploy-pulsecart-monitoring.sh` to update the dashboard
+ConfigMap in Grafana.
 
 ### Troubleshooting
 
@@ -783,7 +749,7 @@ Grafana's file provisioning re-reads changed dashboards every 10 seconds.
   PulseCart · DevOps Monitoring Demo**. Anonymous Viewer access is enabled; if
   you need admin features, log in with `admin` / `admin`.
 - **Prometheus target is down** — check the app pod, Service, endpoints, and
-  ServiceMonitor:
+  ServiceMonitor (installed on Day 3):
   `kubectl --context kind-monitoring-lab -n pulsecart get pods,svc,endpoints,servicemonitors`.
 - **Panels say "No data"** — wait 15–30 seconds after startup. The alert rules
   need a 1-minute window plus their `for` duration, so they take longer than

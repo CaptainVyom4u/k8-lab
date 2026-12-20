@@ -1,0 +1,13 @@
+app:
+  name: pulsecart
+  release: pulsecart
+
+monitoring:
+  release: monitoring-stack
+
+serviceMonitor:
+  interval: 5s
+  scrapeTimeout: 3s
+
+prometheusRule:
+  interval: 5s

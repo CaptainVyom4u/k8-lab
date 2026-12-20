@@ -1,17 +1,16 @@
-{{- if .Values.prometheusRule.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
-  name: {{ include "pulsecart.fullname" . }}
+  name: {{ .Values.app.name }}
   labels:
-    {{- include "pulsecart.labels" . | nindent 4 }}
-    {{- with .Values.prometheusRule.additionalLabels }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
+    app.kubernetes.io/name: {{ .Values.app.name }}
+    app.kubernetes.io/instance: {{ .Values.app.release }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    release: {{ .Values.monitoring.release | quote }}
 spec:
   groups:
     - name: pulsecart-golden-signals
-      interval: 5s
+      interval: {{ .Values.prometheusRule.interval }}
       rules:
         - alert: PulseCartDown
           expr: up{job="pulsecart"} == 0
@@ -72,4 +71,3 @@ spec:
           annotations:
             summary: "PulseCart payment failure ratio is above 20%"
             description: '{{ "{{" }} $value | humanizePercentage {{ "}}" }} of payment attempts are failing. Payment outage mode reproduces this alert.'
-{{- end }}

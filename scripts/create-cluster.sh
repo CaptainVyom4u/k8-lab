@@ -1,8 +1,8 @@
 #!/bin/bash
 set -e
 CLUSTER_NAME="monitoring-lab"
-
-CONFIG_FILE="configs/cluster.yaml"
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CONFIG_FILE="$PROJECT_ROOT/environments/kind/cluster.yaml"
 
 echo "======================================="
 echo "Creating Kind Cluster: $CLUSTER_NAME"

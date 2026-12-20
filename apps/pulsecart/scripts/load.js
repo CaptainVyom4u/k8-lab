@@ -122,7 +122,7 @@ async function main() {
     if (!health.ok) throw new Error(`HTTP ${health.status}`);
   } catch (error) {
     console.error(`Cannot reach ${options.url}/healthz: ${error.message}`);
-    console.error('Is PulseCart running? Try: docker compose up -d --build');
+    console.error('Deploy PulseCart with ./scripts/deploy-pulsecart.sh from the repository root.');
     process.exitCode = 1;
     return;
   }

@@ -14,18 +14,6 @@ app:
   demoTrafficIntervalMs: "400"
   chaosMode: normal
 
-serviceMonitor:
-  enabled: true
-  interval: 5s
-  scrapeTimeout: 3s
-  additionalLabels:
-    release: monitoring-stack
-
-prometheusRule:
-  enabled: true
-  additionalLabels:
-    release: monitoring-stack
-
 resources:
   requests:
     cpu: 100m
