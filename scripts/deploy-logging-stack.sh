@@ -37,8 +37,7 @@ kubectl --context "$CONTEXT" create namespace logging --dry-run=client -o yaml |
   kubectl --context "$CONTEXT" apply -f -
 
 echo "[logging] Creating or updating OpenSearch credentials Secret"
-python3 - "$ENV_FILE" "$CONTEXT" <<'PY' |
-kubectl --context "$CONTEXT" -n logging apply -f -
+python3 - "$ENV_FILE" "$CONTEXT" <<'PY'
 import base64
 import json
 from pathlib import Path
@@ -124,7 +123,11 @@ secret = {
         for key, value in data.items()
     },
 }
-print(json.dumps(secret))
+subprocess.run(
+    ["kubectl", "--context", context, "-n", "logging", "apply", "-f", "-"],
+    input=json.dumps(secret).encode(),
+    check=True,
+)
 PY
 
 echo "[logging] Installing single-node OpenSearch"

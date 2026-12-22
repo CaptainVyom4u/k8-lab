@@ -289,6 +289,42 @@ container to set the required `vm.max_map_count` value. Dashboards and
 OpenSearch are pinned to the logging worker. Fluent Bit has control-plane
 tolerations so it can collect container logs from all nodes.
 
+#### How the logging pillar works
+
+The logging path is separate from the metrics path:
+
+```text
+container stdout/stderr
+  -> container log file on its Kind node (/var/log/containers/*.log)
+  -> Fluent Bit DaemonSet tails the file and adds Kubernetes metadata
+  -> Fluent Bit sends the record to OpenSearch over authenticated HTTPS
+  -> OpenSearch stores it in a daily kubernetes-YYYY.MM.DD index
+  -> OpenSearch Dashboards searches and displays the record
+```
+
+Prometheus periodically **pulls numeric measurements** from `/metrics`, stores
+time series, and Grafana graphs or aggregates them. Fluent Bit **collects log
+events** from node files and forwards them, while OpenSearch indexes the
+individual records for search in Dashboards. Metrics help answer “how much or
+how often?”; logs help answer “what happened in this particular event?” This
+lab covers metrics and logs; it does not yet collect distributed traces.
+
+PulseCart writes startup and error messages to stdout/stderr, but does not log
+every successful HTTP request. Its request traffic is visible as metrics. The
+following temporary Pod produces a structured log so you can verify the full
+logging path independently:
+
+```bash
+kubectl --context kind-monitoring-lab -n default run log-demo \
+  --image=busybox:1.36 \
+  --restart=Never \
+  --command -- sh -c \
+  'printf "%s\n" "{\"message\":\"observability-demo\",\"event\":\"checkout\",\"status\":\"failed\",\"reason\":\"payment_declined\"}"; sleep 3600'
+kubectl --context kind-monitoring-lab -n default \
+  wait --for=condition=Ready pod/log-demo --timeout=90s
+kubectl --context kind-monitoring-lab -n default logs pod/log-demo
+```
+
 Open the UI with a local port-forward:
 
 ```bash
@@ -297,9 +333,19 @@ kubectl --context kind-monitoring-lab -n logging \
 ```
 
 Open <http://localhost:5601> and sign in as `admin` using the password in
-`.env`. Create an index pattern for `kubernetes-*`, then use **Discover** to
-inspect container logs. Fluent Bit sends logs to daily `kubernetes-YYYY.MM.DD`
-indices.
+`.env`. In **Discover**, create a data view for `kubernetes-*` with `@timestamp`
+as the time field if one does not already exist. Set the time range to **Last
+15 minutes**, then search for `message: "observability-demo"`. The event should
+include the `event`, `status`, and `reason` fields from the JSON, plus
+Kubernetes metadata such as its namespace and pod name. Fluent Bit's
+`Merge_Log On` setting parses this JSON log into searchable fields. Allow a
+short delay for collection and indexing.
+
+Delete the test Pod when finished:
+
+```bash
+kubectl --context kind-monitoring-lab -n default delete pod log-demo
+```
 
 Check Helm release status and Fluent Bit logs if indices do not appear:
 
