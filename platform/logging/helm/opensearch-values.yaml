@@ -1,6 +1,6 @@
 singleNode: true
 replicas: 1
-protocol: http
+protocol: https
 opensearchJavaOpts: "-Xms512m -Xmx512m"
 
 config:
@@ -8,10 +8,13 @@ config:
     cluster.name: opensearch-cluster
     network.host: 0.0.0.0
     discovery.type: single-node
-    plugins.security.disabled: true
 
-securityConfig:
-  enabled: false
+extraEnvs:
+  - name: OPENSEARCH_INITIAL_ADMIN_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: opensearch-credentials
+        key: OPENSEARCH_INITIAL_ADMIN_PASSWORD
 
 persistence:
   enabled: false

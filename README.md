@@ -259,20 +259,35 @@ independent upstream Helm releases:
 | `opensearch-dashboards` | `opensearch/opensearch-dashboards` `3.10.0` | [`opensearch-dashboards-values.yaml`](platform/logging/helm/opensearch-dashboards-values.yaml) | Runs the UI on the logging worker and connects to the OpenSearch Service |
 | `fluent-bit` | `fluent/fluent-bit` `0.59.1` | [`fluent-bit-values.yaml`](platform/logging/helm/fluent-bit-values.yaml) | Runs as a DaemonSet, reads container log files on each node, adds Kubernetes metadata, and sends records to OpenSearch |
 
-The installer adds the upstream chart repositories, creates the namespace,
-then installs OpenSearch, Dashboards, and Fluent Bit in dependency order. It
-waits for each Helm release and stops if the logging-labeled node is missing.
+The installer adds the upstream chart repositories, creates the namespace and
+OpenSearch credentials Secret, then installs OpenSearch, Dashboards, and Fluent
+Bit in dependency order. It waits for each Helm release and stops if the
+logging-labeled node or a strong `OPENSEARCH_INITIAL_ADMIN_PASSWORD` entry in
+`.env` is missing.
 
 ```bash
 ./scripts/deploy-logging-stack.sh
 kubectl --context kind-monitoring-lab -n logging get pods -o wide
 ```
 
-OpenSearch is configured as one node with a 512 MiB JVM heap. To keep the lab
-simple, its security plugin and persistent storage are disabled. The chart
-enables a privileged init container to set the required `vm.max_map_count`
-value. Dashboards and OpenSearch are pinned to the logging worker. Fluent Bit
-has control-plane tolerations so it can collect container logs from all nodes.
+OpenSearch is configured as one node with a 512 MiB JVM heap. Security is
+enabled: the username is `admin`, and the password is the value of
+`OPENSEARCH_INITIAL_ADMIN_PASSWORD` in `.env`. The installer creates the
+`opensearch-credentials` Secret and shares the needed credentials with
+OpenSearch, Dashboards, and Fluent Bit without printing them. The initial
+password is used during OpenSearch's first bootstrap; changing it in `.env`
+later does not reset an initialized OpenSearch account.
+The installer requires a password with at least eight characters, including
+lowercase, uppercase, numeric, and special characters.
+
+OpenSearch and Dashboards use HTTPS internally with the chart's demo
+certificates. Dashboards and Fluent Bit skip certificate verification for
+this local setup. The Dashboards UI itself is accessed over the local
+port-forward below. Persistent storage is disabled, so deleting the OpenSearch
+pod or cluster removes indexed logs. The chart enables a privileged init
+container to set the required `vm.max_map_count` value. Dashboards and
+OpenSearch are pinned to the logging worker. Fluent Bit has control-plane
+tolerations so it can collect container logs from all nodes.
 
 Open the UI with a local port-forward:
 
@@ -281,9 +296,10 @@ kubectl --context kind-monitoring-lab -n logging \
   port-forward svc/opensearch-dashboards 5601:5601
 ```
 
-Open <http://localhost:5601>, create an index pattern for `kubernetes-*`, then
-use **Discover** to inspect container logs. Fluent Bit sends logs to daily
-`kubernetes-YYYY.MM.DD` indices.
+Open <http://localhost:5601> and sign in as `admin` using the password in
+`.env`. Create an index pattern for `kubernetes-*`, then use **Discover** to
+inspect container logs. Fluent Bit sends logs to daily `kubernetes-YYYY.MM.DD`
+indices.
 
 Check Helm release status and Fluent Bit logs if indices do not appear:
 
@@ -299,16 +315,18 @@ Service in another terminal and querying the index API:
 ```bash
 kubectl --context kind-monitoring-lab -n logging \
   port-forward svc/opensearch-cluster-master 9200:9200
-curl 'http://localhost:9200/_cat/indices?v'
+curl --insecure --user admin 'https://localhost:9200/_cat/indices?v'
 ```
 
-This is a local learning configuration: OpenSearch security is disabled and
-data persistence is disabled. Keep the services internal to the cluster and
-use port-forwarding; do not expose them publicly. Logs are lost if the
-OpenSearch pod or cluster is removed. OpenSearch also needs additional memory,
-so the existing Docker Desktop allocation may need to be increased. The
-upstream OpenSearch chart recommends 8 GiB available for an OpenSearch
-deployment; the metrics stack running alongside it adds to the total.
+`curl` prompts for the password; enter the same value from `.env`.
+
+This is a local learning configuration with persistence disabled. Keep the
+services internal to the cluster and use port-forwarding; do not expose them
+publicly. Logs are lost if the OpenSearch pod or cluster is removed. OpenSearch
+also needs additional memory, so the existing Docker Desktop allocation may
+need to be increased. The upstream OpenSearch chart recommends 8 GiB available
+for an OpenSearch deployment; the metrics stack running alongside it adds to
+the total.
 
 ---
 
@@ -653,8 +671,15 @@ routes PulseCart alerts to Slack only. It is not applied automatically. Set its
 The webhook URL must be stored in a Kubernetes Secret named
 `pulsecart-notification-secrets` in the `pulsecart` namespace. In Slack, copy
 the Incoming Webhook URL using Slack's **Copy** button. Keep it out of chat and
-Git. Put only the webhook URL on one line in the root `.env` file, and restrict
-access to the file:
+Git. Put the webhook and OpenSearch password in separate, unquoted entries in
+the root `.env` file; the deployment scripts read only their own variable:
+
+```dotenv
+SLACK_WEBHOOK_URL=<Slack Incoming Webhook URL>
+OPENSEARCH_INITIAL_ADMIN_PASSWORD=<strong password>
+```
+
+Restrict access to the file:
 
 ```bash
 chmod 600 .env
@@ -667,12 +692,12 @@ From the repository root, create or update the Secret and apply the
 ./scripts/deploy-slack-alerts.sh
 ```
 
-The script reads the raw URL from `.env` without printing it, creates or
-updates the Secret, then applies
+The script reads only `SLACK_WEBHOOK_URL` from `.env` without printing it,
+creates or updates the Secret, then applies
 [`AlertmanagerConfig.yaml`](platform/observability/alertmanager/AlertmanagerConfig.yaml).
 The `pulsecart` namespace and AlertmanagerConfig CRD must exist. Set
 `CLUSTER_NAME` to target a different Kind cluster. Rerun the script after
-changing the webhook file to rotate the Secret.
+changing `SLACK_WEBHOOK_URL` to rotate the Secret.
 
 To confirm the Secret key and config exist without exposing the webhook:
 

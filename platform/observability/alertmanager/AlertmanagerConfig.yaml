@@ -22,6 +22,6 @@ spec:
       slackConfigs:
         - apiURL:
             name: pulsecart-notification-secrets
-            key: slack-webhook-url
+            key: SLACK_WEBHOOK_URL
           channel: "#alerts"
           sendResolved: true
