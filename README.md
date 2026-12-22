@@ -15,12 +15,17 @@ all the components you would operate in a real SRE environment.
 ┌───────────────────────────────────────────────────────────┐
 │                    monitoring-lab (Kind)                   │
 │                                                           │
-│  ┌─────────────┐   ┌─────────────┐   ┌────────────────┐  │
-│  │ control-    │   │  worker-1   │   │   worker-2     │  │
-│  │  plane      │   │             │   │                │  │
-│  └─────────────┘   └──────┬──────┘   └───────┬────────┘  │
-│                           │                  │            │
-│          ┌────────────────┴──────────────────┘            │
+│  ┌─────────────┐   ┌─────────────┐   ┌─────────────┐      │
+│  │ control-    │   │  worker-1   │   │  worker-2   │      │
+│  │  plane      │   │             │   │             │      │
+│  └─────────────┘   └──────┬──────┘   └──────┬──────┘      │
+│                            │                 │              │
+│                  ┌─────────┴─────────┐                      │
+│                  │    worker-3       │                      │
+│                  │ workload=logging  │                      │
+│                  └─────────┬─────────┘                      │
+│                            │                                │
+│          ┌─────────────────┴────────────────┐               │
 │          │         Observability Stack                     │
 │          │                                                 │
 │   ┌──────┴──────┐  ┌──────────┐  ┌──────────────────┐    │
@@ -43,13 +48,16 @@ all the components you would operate in a real SRE environment.
 | [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Latest | Container runtime for Kind nodes |
 | [Kind](https://kind.sigs.k8s.io/) | v0.24+ | Kubernetes IN Docker — local multi-node cluster |
 | [kubectl](https://kubernetes.io/docs/tasks/tools/) | v1.29+ | Kubernetes CLI |
-| [Helm](https://helm.sh/) | v3.x | Package manager for the platform, app, and app-monitoring releases |
+| [Helm](https://helm.sh/) | v3.x | Package manager for platform, app, monitoring, and logging releases |
 | [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack) | Latest | Umbrella chart: Prometheus + Grafana + Alertmanager |
 | [Prometheus](https://prometheus.io/) | v2.x | Pull-based metrics collection and time-series storage |
 | [Grafana](https://grafana.com/) | v10.x | Dashboards and visualization |
 | [Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/) | v0.x | Alert routing, grouping, and silencing |
 | [Node Exporter](https://github.com/prometheus/node_exporter) | v1.x | Host-level hardware and OS metrics (DaemonSet) |
 | [kube-state-metrics](https://github.com/kubernetes/kube-state-metrics) | v2.x | Kubernetes object state metrics |
+| [OpenSearch](https://opensearch.org/) | Chart 3.11.0 | Single-node log storage for this local lab |
+| [OpenSearch Dashboards](https://opensearch.org/docs/latest/dashboards/) | Chart 3.10.0 | Search and explore collected logs |
+| [Fluent Bit](https://fluentbit.io/) | Chart 0.59.1 | Collect container logs from every Kind node and forward them to OpenSearch |
 
 ---
 
@@ -82,6 +90,8 @@ k8-lab/
 │   ├── install-monitoring.sh
 │   ├── deploy-pulsecart.sh
 │   ├── deploy-pulsecart-monitoring.sh
+│   ├── deploy-slack-alerts.sh
+│   ├── deploy-logging-stack.sh
 │   └── delete-cluster.sh
 ├── environments/
 │   └── kind/cluster.yaml      # Local cluster configuration
@@ -89,6 +99,11 @@ k8-lab/
 │   ├── helm/monitoring-values.yaml
 │   ├── helm/pulsecart-monitoring/  # PulseCart ServiceMonitor and PrometheusRule
 │   └── alertmanager/AlertmanagerConfig.yaml
+├── platform/logging/
+│   └── helm/
+│       ├── opensearch-values.yaml
+│       ├── opensearch-dashboards-values.yaml
+│       └── fluent-bit-values.yaml
 ├── apps/
 │   └── pulsecart/             # App code and Helm chart
 └── README.md
@@ -100,7 +115,7 @@ k8-lab/
 
 ### Cluster Configuration
 
-The 3-node Kind cluster uses custom pod and service subnets configured in
+The 4-node Kind cluster uses custom pod and service subnets configured in
 [`environments/kind/cluster.yaml`](environments/kind/cluster.yaml).
 
 ```yaml
@@ -114,6 +129,13 @@ nodes:
   - role: control-plane
   - role: worker
   - role: worker
+  - role: worker
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "workload=logging"
 ```
 
 | Node | Role |
@@ -121,6 +143,15 @@ nodes:
 | `monitoring-lab-control-plane` | API server, scheduler, etcd, controller manager |
 | `monitoring-lab-worker` | Workload node — runs Prometheus, Grafana |
 | `monitoring-lab-worker2` | Workload node — runs Node Exporter, KSM |
+| `monitoring-lab-worker3` | Logging node — labeled `workload=logging` for OpenSearch and OpenSearch Dashboards |
+
+Fluent Bit will run as a DaemonSet across the cluster to collect logs from all
+nodes; the logging label is for scheduling the OpenSearch workloads. Kind
+cannot add nodes to an existing cluster, so the cluster must be recreated to
+use this configuration. `scripts/create-cluster.sh` deletes an existing
+cluster before creating it, which removes its workloads and data.
+Kind nodes are containers on the same host, so this extra node does not add
+CPU or memory to Docker Desktop. OpenSearch will need additional host resources.
 
 ---
 
@@ -133,10 +164,11 @@ nodes:
 | PulseCart app | [`apps/pulsecart/helm/pulsecart/`](apps/pulsecart/helm/pulsecart/) | `scripts/deploy-pulsecart.sh` installs the app only |
 | PulseCart monitoring integration | [`platform/observability/helm/pulsecart-monitoring/`](platform/observability/helm/pulsecart-monitoring/) | `scripts/deploy-pulsecart-monitoring.sh` installs its ServiceMonitor and PrometheusRule |
 | PulseCart alert routing | [`platform/observability/alertmanager/AlertmanagerConfig.yaml`](platform/observability/alertmanager/AlertmanagerConfig.yaml) | Apply after creating its Kubernetes Secret |
+| Logging stack | [`platform/logging/helm/`](platform/logging/helm/) | `scripts/deploy-logging-stack.sh` installs three separate upstream Helm releases |
 
 ---
 
-## Three-day learning path
+## Five-day learning path
 
 ### Day 1 — Create a cluster and deploy Prometheus and Grafana
 
@@ -201,6 +233,82 @@ them.
 The `ServiceMonitor` selects PulseCart's Service and scrapes its named `http`
 port at `/metrics`. The `PrometheusRule` defines alert expressions over those
 scraped metrics.
+
+### Day 4 — Recreate Kind with a dedicated logging worker
+
+The Kind configuration now includes a worker labeled `workload=logging`. Kind
+cannot add a node to an existing cluster, so this step **deletes and recreates
+the cluster**, including its workloads, Secrets, and stored data. Only run it
+when you are ready to reinstall Days 1–3:
+
+```bash
+./scripts/create-cluster.sh
+kubectl --context kind-monitoring-lab get nodes -L workload
+```
+
+Confirm one worker has the `workload=logging` label before continuing.
+
+### Day 5 — Deploy OpenSearch, Dashboards, and Fluent Bit
+
+The logging stack is installed in its own `logging` namespace and uses three
+independent upstream Helm releases:
+
+| Helm release | Upstream chart | Values file | What it does |
+|---|---|---|---|
+| `opensearch` | `opensearch/opensearch` `3.11.0` | [`opensearch-values.yaml`](platform/logging/helm/opensearch-values.yaml) | Runs a single OpenSearch node on the `workload=logging` worker |
+| `opensearch-dashboards` | `opensearch/opensearch-dashboards` `3.10.0` | [`opensearch-dashboards-values.yaml`](platform/logging/helm/opensearch-dashboards-values.yaml) | Runs the UI on the logging worker and connects to the OpenSearch Service |
+| `fluent-bit` | `fluent/fluent-bit` `0.59.1` | [`fluent-bit-values.yaml`](platform/logging/helm/fluent-bit-values.yaml) | Runs as a DaemonSet, reads container log files on each node, adds Kubernetes metadata, and sends records to OpenSearch |
+
+The installer adds the upstream chart repositories, creates the namespace,
+then installs OpenSearch, Dashboards, and Fluent Bit in dependency order. It
+waits for each Helm release and stops if the logging-labeled node is missing.
+
+```bash
+./scripts/deploy-logging-stack.sh
+kubectl --context kind-monitoring-lab -n logging get pods -o wide
+```
+
+OpenSearch is configured as one node with a 512 MiB JVM heap. To keep the lab
+simple, its security plugin and persistent storage are disabled. The chart
+enables a privileged init container to set the required `vm.max_map_count`
+value. Dashboards and OpenSearch are pinned to the logging worker. Fluent Bit
+has control-plane tolerations so it can collect container logs from all nodes.
+
+Open the UI with a local port-forward:
+
+```bash
+kubectl --context kind-monitoring-lab -n logging \
+  port-forward svc/opensearch-dashboards 5601:5601
+```
+
+Open <http://localhost:5601>, create an index pattern for `kubernetes-*`, then
+use **Discover** to inspect container logs. Fluent Bit sends logs to daily
+`kubernetes-YYYY.MM.DD` indices.
+
+Check Helm release status and Fluent Bit logs if indices do not appear:
+
+```bash
+helm --kube-context kind-monitoring-lab list -n logging
+kubectl --context kind-monitoring-lab -n logging \
+  logs daemonset/fluent-bit --since=10m
+```
+
+You can also verify that OpenSearch has indices by forwarding its internal
+Service in another terminal and querying the index API:
+
+```bash
+kubectl --context kind-monitoring-lab -n logging \
+  port-forward svc/opensearch-cluster-master 9200:9200
+curl 'http://localhost:9200/_cat/indices?v'
+```
+
+This is a local learning configuration: OpenSearch security is disabled and
+data persistence is disabled. Keep the services internal to the cluster and
+use port-forwarding; do not expose them publicly. Logs are lost if the
+OpenSearch pod or cluster is removed. OpenSearch also needs additional memory,
+so the existing Docker Desktop allocation may need to be increased. The
+upstream OpenSearch chart recommends 8 GiB available for an OpenSearch
+deployment; the metrics stack running alongside it adds to the total.
 
 ---
 
@@ -306,6 +414,7 @@ This lab is part of a structured DevOps/SRE learning path:
 - [ ] **Phase 5** — Alertmanager rules (CPU, memory, pod crash-loops)
 - [ ] **Phase 6** — Recording rules for pre-computed expensive queries
 - [ ] **Phase 7** — Failure simulation and observability coverage validation
+- [ ] **Phase 8** — Kubernetes log collection with Fluent Bit, OpenSearch, and OpenSearch Dashboards
 
 ---
 
@@ -316,6 +425,8 @@ This lab is part of a structured DevOps/SRE learning path:
 - [kube-prometheus-stack Chart](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack)
 - [Kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/)
 - [PromQL Cheat Sheet](https://promlabs.com/promql-cheat-sheet/)
+- [OpenSearch Helm Charts](https://github.com/opensearch-project/helm-charts)
+- [Fluent Bit Helm Charts](https://github.com/fluent/helm-charts)
 
 ---
 
@@ -542,61 +653,34 @@ routes PulseCart alerts to Slack only. It is not applied automatically. Set its
 The webhook URL must be stored in a Kubernetes Secret named
 `pulsecart-notification-secrets` in the `pulsecart` namespace. In Slack, copy
 the Incoming Webhook URL using Slack's **Copy** button. Keep it out of chat and
-Git. On macOS, the following reads the clipboard, validates the URL without
-printing it, and saves it in a private file. If the clipboard contains an
-unexpected character, it exits without saving:
+Git. Put only the webhook URL on one line in the root `.env` file, and restrict
+access to the file:
 
 ```bash
-umask 077
-mkdir -p "$HOME/.config/pulsecart"
-python3 <<'PY'
-from pathlib import Path
-import re
-import subprocess
-
-url = subprocess.check_output(["pbpaste"]).strip(b"\r\n")
-valid = re.fullmatch(
-    rb"https://hooks\.slack\.com/services/[^/\s]+/[^/\s]+/[^/\s]+",
-    url,
-)
-if not valid or any(byte < 32 or byte == 127 for byte in url):
-    raise SystemExit("Clipboard is not a clean Slack webhook URL; nothing was saved.")
-
-path = Path.home() / ".config/pulsecart/slack-webhook-url"
-path.parent.mkdir(parents=True, exist_ok=True)
-path.parent.chmod(0o700)
-path.write_bytes(url)
-path.chmod(0o600)
-print("Valid webhook URL saved privately; value not displayed.")
-PY
+chmod 600 .env
 ```
 
-Create or update the Kubernetes Secret from that file. This command does not
-print the URL and can be rerun safely if you need to replace it:
+From the repository root, create or update the Secret and apply the
+`AlertmanagerConfig` with one script:
 
 ```bash
-kubectl --context kind-monitoring-lab -n pulsecart create secret generic \
-  pulsecart-notification-secrets \
-  --from-file=slack-webhook-url="$HOME/.config/pulsecart/slack-webhook-url" \
-  --dry-run=client -o yaml |
-kubectl --context kind-monitoring-lab apply -f -
+./scripts/deploy-slack-alerts.sh
 ```
 
-To confirm the key exists without exposing its value:
+The script reads the raw URL from `.env` without printing it, creates or
+updates the Secret, then applies
+[`AlertmanagerConfig.yaml`](platform/observability/alertmanager/AlertmanagerConfig.yaml).
+The `pulsecart` namespace and AlertmanagerConfig CRD must exist. Set
+`CLUSTER_NAME` to target a different Kind cluster. Rerun the script after
+changing the webhook file to rotate the Secret.
+
+To confirm the Secret key and config exist without exposing the webhook:
 
 ```bash
 kubectl --context kind-monitoring-lab -n pulsecart \
   describe secret pulsecart-notification-secrets
-```
-
-Then redeploy the PulseCart monitoring release so its rules include the
-namespace label used by Alertmanager's namespace-scoped routing, and apply the
-config:
-
-```bash
-./scripts/deploy-pulsecart-monitoring.sh
-kubectl --context kind-monitoring-lab apply \
-  -f platform/observability/alertmanager/AlertmanagerConfig.yaml
+kubectl --context kind-monitoring-lab -n pulsecart \
+  get alertmanagerconfig pulsecart-notifications
 ```
 
 Do not commit the Secret or actual webhook URL. The notification config is

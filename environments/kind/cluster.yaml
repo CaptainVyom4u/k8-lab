@@ -7,4 +7,12 @@ networking:
 nodes:
   - role: control-plane
   - role: worker
-  - role: worker     
+  - role: worker
+  # Dedicated scheduling target for the logging stack.
+  - role: worker
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            node-labels: "workload=logging"
