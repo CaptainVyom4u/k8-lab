@@ -2,7 +2,7 @@
 grafana:
   enabled: true
   adminUser: admin
-  adminPassword: <password>
+  adminPassword: admin
 
   persistence:
     enabled: false
