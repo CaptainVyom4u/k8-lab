@@ -132,6 +132,44 @@ test('health endpoints work and infrastructure requests stay out of the metrics'
   assert.match(metrics, /^# TYPE pulsecart_nodejs_heap_size_used_bytes gauge$/m);
 });
 
+test('completed business requests emit safe structured access logs', async (t) => {
+  const logLines = [];
+  const captureLog = (line) => logLines.push(line);
+  const ctx = await startApp(t, {
+    logger: { info: captureLog, warn: captureLog, error: captureLog },
+  });
+
+  const successfulResponse = await fetch(
+    `${ctx.baseUrl}/api/products?access_token=private-query-value`,
+  );
+  assert.equal(successfulResponse.status, 200);
+  const response = await fetch(
+    `${ctx.baseUrl}/api/orders/private-order-id?access_token=private-query-value`,
+  );
+  assert.equal(response.status, 404);
+  assert.equal((await fetch(`${ctx.baseUrl}/metrics`)).status, 200);
+  const errorCtx = await startApp(t, {
+    logger: { info: captureLog, warn: captureLog, error: captureLog },
+    chaosMode: 'error_storm',
+  });
+  assert.equal((await fetch(`${errorCtx.baseUrl}/api/products`)).status, 503);
+  assert.equal(logLines.length, 3);
+
+  const records = logLines.map((line) => JSON.parse(line));
+  assert.deepEqual(records.map(({ level }) => level), ['info', 'warn', 'error']);
+  assert.deepEqual(records.map(({ status_code }) => status_code), [200, 404, 503]);
+  assert.equal(records[0].service, 'pulsecart');
+  assert.equal(records[0].event, 'http_request');
+  assert.equal(records[0].route, '/api/products');
+  assert.equal(records[1].route, '/api/orders/:id');
+  for (const record of records) {
+    assert.equal(record.method, 'GET');
+    assert.equal(record.timestamp, new Date(record.timestamp).toISOString());
+    assert.ok(Number.isFinite(record.duration_ms) && record.duration_ms >= 0);
+  }
+  assert.doesNotMatch(JSON.stringify(records), /private-order-id|private-query-value/);
+});
+
 test('product catalog is returned as JSON', async (t) => {
   const ctx = await startApp(t);
   const response = await fetch(`${ctx.baseUrl}/api/products`);

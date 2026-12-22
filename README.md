@@ -309,20 +309,42 @@ individual records for search in Dashboards. Metrics help answer “how much or
 how often?”; logs help answer “what happened in this particular event?” This
 lab covers metrics and logs; it does not yet collect distributed traces.
 
-PulseCart writes startup and error messages to stdout/stderr, but does not log
-every successful HTTP request. Its request traffic is visible as metrics. The
-following temporary Pod produces a structured log so you can verify the full
-logging path independently:
+PulseCart writes one structured JSON access log to stdout for every completed
+business request. Records include `timestamp`, `level`, `service`, `event`,
+`method`, a normalized `route`, `status_code`, and `duration_ms`. Successful
+requests use `info`, client errors use `warn`, and server errors use `error`.
+Infrastructure endpoints such as `/metrics`, `/healthz`, `/readyz`, and
+`/api/stats` are excluded to avoid noisy records. Request bodies, query strings,
+and raw order IDs are not logged.
+
+A sample application log line looks like:
+
+```json
+{"timestamp":"2026-12-22T12:00:00.000Z","level":"info","service":"pulsecart","event":"http_request","method":"GET","route":"/api/products","status_code":200,"duration_ms":4.2}
+```
+
+If PulseCart was already deployed before enabling request logs, rebuild and
+roll out the updated image:
 
 ```bash
-kubectl --context kind-monitoring-lab -n default run log-demo \
-  --image=busybox:1.36 \
-  --restart=Never \
-  --command -- sh -c \
-  'printf "%s\n" "{\"message\":\"observability-demo\",\"event\":\"checkout\",\"status\":\"failed\",\"reason\":\"payment_declined\"}"; sleep 3600'
-kubectl --context kind-monitoring-lab -n default \
-  wait --for=condition=Ready pod/log-demo --timeout=90s
-kubectl --context kind-monitoring-lab -n default logs pod/log-demo
+./scripts/deploy-pulsecart.sh
+```
+
+In one terminal, port-forward the app and leave it running:
+
+```bash
+kubectl --context kind-monitoring-lab -n pulsecart \
+  port-forward svc/pulsecart-pulsecart 8080:8080
+```
+
+In another terminal, generate a request and confirm the JSON line in the
+container logs:
+
+```bash
+curl --fail --silent --show-error http://localhost:8080/api/products >/dev/null
+kubectl --context kind-monitoring-lab -n pulsecart \
+  logs deployment/pulsecart-pulsecart --since=2m |
+  grep '"event":"http_request"'
 ```
 
 Open the UI with a local port-forward:
@@ -335,17 +357,11 @@ kubectl --context kind-monitoring-lab -n logging \
 Open <http://localhost:5601> and sign in as `admin` using the password in
 `.env`. In **Discover**, create a data view for `kubernetes-*` with `@timestamp`
 as the time field if one does not already exist. Set the time range to **Last
-15 minutes**, then search for `message: "observability-demo"`. The event should
-include the `event`, `status`, and `reason` fields from the JSON, plus
-Kubernetes metadata such as its namespace and pod name. Fluent Bit's
-`Merge_Log On` setting parses this JSON log into searchable fields. Allow a
-short delay for collection and indexing.
-
-Delete the test Pod when finished:
-
-```bash
-kubectl --context kind-monitoring-lab -n default delete pod log-demo
-```
+15 minutes**, then search for `event: "http_request" AND route: "/api/products"`.
+You should see `status_code: 200`, the request duration, and Kubernetes metadata
+such as the PulseCart pod and namespace. Fluent Bit's `Merge_Log On` setting
+parses the JSON line into searchable fields. Allow a short delay for collection
+and indexing.
 
 Check Helm release status and Fluent Bit logs if indices do not appear:
 

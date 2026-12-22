@@ -20,9 +20,7 @@ const PUBLIC_DIR = path.resolve(
   'public',
 );
 
-// These endpoints are infrastructure plumbing. Counting them would add noise
-// (a Prometheus scrape every 5s would show up as application traffic) and make
-// dashboards harder to read.
+// Keep infrastructure polling out of business request metrics and access logs.
 const UNINSTRUMENTED_PATHS = new Set([
   '/metrics',
   '/healthz',
@@ -155,9 +153,21 @@ export function createApp(options = {}) {
       runtime.totalRequests += 1;
       if (res.statusCode >= 500) runtime.serverErrors += 1;
       metrics.httpRequestsTotal.inc(labels);
-      metrics.httpRequestDuration.observe(
-        labels,
-        Number(process.hrtime.bigint() - startedAt) / 1e9,
+      const durationSeconds = Number(process.hrtime.bigint() - startedAt) / 1e9;
+      metrics.httpRequestDuration.observe(labels, durationSeconds);
+
+      const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info';
+      logger[level]?.(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level,
+          service: SERVICE_NAME,
+          event: 'http_request',
+          method: req.method,
+          route,
+          status_code: res.statusCode,
+          duration_ms: durationSeconds * 1000,
+        }),
       );
     };
 
