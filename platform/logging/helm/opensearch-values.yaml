@@ -1,3 +1,19 @@
+plugins:
+  enabled: true
+  installList:
+    - https://github.com/opensearch-project/opensearch-prometheus-exporter/releases/download/3.10.1.0/prometheus-exporter-3.10.1.0.zip
+serviceMonitor:
+  enabled: true
+  path: /_prometheus/metrics
+  scheme: https
+  interval: 30s
+  labels:
+    release: monitoring-stack
+  tlsConfig:
+    insecureSkipVerify: true
+  basicAuth:
+    enabled: true
+    existingSecret: opensearch-credentials    
 singleNode: true
 replicas: 1
 protocol: https

@@ -92,14 +92,19 @@ k8-lab/
 │   ├── deploy-pulsecart-monitoring.sh
 │   ├── deploy-slack-alerts.sh
 │   ├── deploy-logging-stack.sh
+│   ├── deploy-opensearch-dashboard.sh
 │   └── delete-cluster.sh
 ├── environments/
 │   └── kind/cluster.yaml      # Local cluster configuration
 ├── platform/observability/
 │   ├── helm/monitoring-values.yaml
 │   ├── helm/pulsecart-monitoring/  # PulseCart ServiceMonitor and PrometheusRule
+│   ├── fluent-bit-servicemonitor.yaml
 │   └── alertmanager/AlertmanagerConfig.yaml
 ├── platform/logging/
+│   ├── grafana/
+│   │   ├── build-dashboard.mjs
+│   │   └── opensearch.json       # Generated Grafana dashboard
 │   └── helm/
 │       ├── opensearch-values.yaml
 │       ├── opensearch-dashboards-values.yaml
@@ -168,7 +173,7 @@ CPU or memory to Docker Desktop. OpenSearch will need additional host resources.
 
 ---
 
-## Five-day learning path
+## Six-day learning path
 
 ### Day 1 — Create a cluster and deploy Prometheus and Grafana
 
@@ -389,6 +394,113 @@ also needs additional memory, so the existing Docker Desktop allocation may
 need to be increased. The upstream OpenSearch chart recommends 8 GiB available
 for an OpenSearch deployment; the metrics stack running alongside it adds to
 the total.
+
+### Day 6 — Monitor Fluent Bit and OpenSearch with Prometheus and Grafana
+
+This step uses the Prometheus and Grafana release from Day 1 and the logging
+stack from Day 5. A `ServiceMonitor` tells the Prometheus Operator where to
+scrape metrics; Fluent Bit exposes its own metrics, while OpenSearch uses the
+Prometheus exporter plugin.
+
+#### 1. Expose Fluent Bit metrics
+
+The Fluent Bit service configuration in
+[`fluent-bit-values.yaml`](platform/logging/helm/fluent-bit-values.yaml)
+enables its HTTP metrics server on port `2020`. The endpoint used by Prometheus
+is `/api/v1/metrics/prometheus`.
+
+If you change these settings, apply the Fluent Bit Helm release:
+
+```bash
+helm upgrade --install fluent-bit fluent/fluent-bit \
+  --kube-context kind-monitoring-lab \
+  --namespace logging \
+  --version 0.59.1 \
+  --values platform/logging/helm/fluent-bit-values.yaml \
+  --wait --timeout 10m
+```
+
+#### 2. Tell Prometheus to scrape Fluent Bit
+
+Apply the ServiceMonitor in
+[`fluent-bit-servicemonitor.yaml`](platform/observability/fluent-bit-servicemonitor.yaml):
+
+```bash
+kubectl --context kind-monitoring-lab apply \
+  -f platform/observability/fluent-bit-servicemonitor.yaml
+kubectl --context kind-monitoring-lab -n logging \
+  get servicemonitor fluent-bit
+```
+
+It selects the Fluent Bit Service in `logging`, scrapes port `http` every
+30 seconds, and uses the `monitoring-stack` release label so the Prometheus
+Operator discovers it. In Prometheus, open **Status → Targets** and find the
+Fluent Bit target. It should be **UP**; the equivalent query is:
+
+```promql
+up{namespace="logging", service="fluent-bit"}
+```
+
+#### 3. Enable OpenSearch exporter metrics
+
+The OpenSearch settings in
+[`opensearch-values.yaml`](platform/logging/helm/opensearch-values.yaml)
+install the Prometheus exporter plugin and enable its ServiceMonitor. The
+exporter release (`3.10.1.0`) matches the OpenSearch application version
+(`3.10.1`). The monitor scrapes `/_prometheus/metrics` over HTTPS, uses the
+`opensearch-credentials` Secret for Basic Auth, and carries the
+`monitoring-stack` release label. The local demo certificate is not verified.
+
+If these values change, upgrade only the OpenSearch release:
+
+```bash
+helm upgrade --install opensearch opensearch/opensearch \
+  --kube-context kind-monitoring-lab \
+  --namespace logging \
+  --version 3.11.0 \
+  --values platform/logging/helm/opensearch-values.yaml \
+  --wait --timeout 15m
+```
+
+This can restart OpenSearch. Persistence is disabled in this lab, so indexed
+logs can be lost when the OpenSearch pod is recreated. Check the ServiceMonitor
+and scrape target:
+
+```bash
+kubectl --context kind-monitoring-lab -n logging \
+  get servicemonitor opensearch-cluster-master-service-monitor
+```
+
+In Prometheus **Status → Targets**, find the OpenSearch target and confirm it is
+**UP**. You can also query:
+
+```promql
+up{namespace="logging", service="opensearch-cluster-master"}
+```
+
+The OpenSearch exporter provides metrics such as node count, JVM heap, active
+shards, CPU, filesystem capacity, indexing/search rates, and failed indexing
+operations. The cluster may still show yellow in this single-node lab because
+replica shards cannot be allocated to the same node; that does not by itself
+mean the metrics scrape is down.
+
+#### 4. Build and provision the OpenSearch Grafana dashboard
+
+Generate the dashboard JSON and create/update the labeled ConfigMap that the
+Grafana dashboard sidecar watches:
+
+```bash
+node platform/logging/grafana/build-dashboard.mjs
+./scripts/deploy-opensearch-dashboard.sh
+```
+
+In Grafana, open **Dashboards → OpenSearch Overview**. It uses the Prometheus
+datasource and displays scrape health, cluster nodes, JVM heap, CPU, shards,
+filesystem capacity, indexing/search rates, pending tasks, failed indexing,
+document count, and index storage. The dashboard filters on the regular
+OpenSearch Service to avoid double-counting if the chart also exposes a
+headless-Service target. Fluent Bit metrics are available in Prometheus; this
+setup does not provision a separate Fluent Bit Grafana dashboard.
 
 ---
 
