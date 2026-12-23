@@ -404,10 +404,11 @@ Prometheus exporter plugin.
 
 #### 1. Expose Fluent Bit metrics
 
-The Fluent Bit service configuration in
-[`fluent-bit-values.yaml`](platform/logging/helm/fluent-bit-values.yaml)
-enables its HTTP metrics server on port `2020`. The endpoint used by Prometheus
-is `/api/v1/metrics/prometheus`.
+The Prometheus scrape configuration for Fluent Bit is the
+[`fluent-bit-servicemonitor.yaml`](platform/observability/fluent-bit-servicemonitor.yaml)
+ServiceMonitor. It scrapes `/api/v1/metrics/prometheus` on the Fluent Bit
+Service's `http` port (`2020`). The Fluent Bit HTTP metrics server itself is
+enabled in [`fluent-bit-values.yaml`](platform/logging/helm/fluent-bit-values.yaml).
 
 If you change these settings, apply the Fluent Bit Helm release:
 
@@ -450,6 +451,29 @@ exporter release (`3.10.1.0`) matches the OpenSearch application version
 (`3.10.1`). The monitor scrapes `/_prometheus/metrics` over HTTPS, uses the
 `opensearch-credentials` Secret for Basic Auth, and carries the
 `monitoring-stack` release label. The local demo certificate is not verified.
+The relevant values in `opensearch-values.yaml` are:
+
+```yaml
+plugins:
+  enabled: true
+  installList:
+    - https://github.com/opensearch-project/opensearch-prometheus-exporter/releases/download/3.10.1.0/prometheus-exporter-3.10.1.0.zip
+serviceMonitor:
+  enabled: true
+  path: /_prometheus/metrics
+  scheme: https
+  interval: 30s
+  labels:
+    release: monitoring-stack
+  tlsConfig:
+    insecureSkipVerify: true
+  basicAuth:
+    enabled: true
+    existingSecret: opensearch-credentials
+```
+
+The referenced Secret supplies the `username` and `password` keys; do not put
+credentials directly in the values file.
 
 If these values change, upgrade only the OpenSearch release:
 
@@ -484,23 +508,26 @@ operations. The cluster may still show yellow in this single-node lab because
 replica shards cannot be allocated to the same node; that does not by itself
 mean the metrics scrape is down.
 
-#### 4. Build and provision the OpenSearch Grafana dashboard
+#### 4. Download and import the Fluent Bit and OpenSearch dashboards
 
-Generate the dashboard JSON and create/update the labeled ConfigMap that the
-Grafana dashboard sidecar watches:
+The Fluent Bit and OpenSearch dashboards are downloaded from
+[Grafana.com Dashboards](https://grafana.com/grafana/dashboards/) and imported
+into the local Grafana instance:
 
-```bash
-node platform/logging/grafana/build-dashboard.mjs
-./scripts/deploy-opensearch-dashboard.sh
-```
+1. Find a Fluent Bit or OpenSearch dashboard on Grafana.com that uses
+   Prometheus and supports the metrics exposed by your exporter.
+2. Download its dashboard JSON file.
+3. Open the local Grafana UI. If needed, start the port-forward from the
+   [Grafana access instructions](#grafana).
+4. In Grafana, choose **Dashboards → New → Import**, upload the downloaded JSON,
+   select the **Prometheus** datasource when prompted, and click **Import**.
+5. Repeat for the other dashboard, then open both from **Dashboards → Browse**.
 
-In Grafana, open **Dashboards → OpenSearch Overview**. It uses the Prometheus
-datasource and displays scrape health, cluster nodes, JVM heap, CPU, shards,
-filesystem capacity, indexing/search rates, pending tasks, failed indexing,
-document count, and index storage. The dashboard filters on the regular
-OpenSearch Service to avoid double-counting if the chart also exposes a
-headless-Service target. Fluent Bit metrics are available in Prometheus; this
-setup does not provision a separate Fluent Bit Grafana dashboard.
+The OpenSearch exporter plugin and its ServiceMonitor are configured in
+[`opensearch-values.yaml`](platform/logging/helm/opensearch-values.yaml); the
+Fluent Bit scrape target is configured by the ServiceMonitor described above.
+If an imported dashboard shows no data, confirm its Prometheus datasource and
+compare its metric names and labels with the targets and queries in Prometheus.
 
 ---
 
