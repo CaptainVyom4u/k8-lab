@@ -795,8 +795,9 @@ Day 3 adds the separate scrape, alert, and dashboard integration.
 
 ### Demo walkthrough
 
-Complete Days 1–3 in the learning path first. Give it about 30 seconds after
-startup for the first panels to populate.
+Complete Days 1–6 in the learning path first, including configuring PulseCart
+to send traces to Jaeger. Give it about 30 seconds after startup for the first
+panels and traces to appear.
 
 1. **Open the UI and Grafana.** The UI is running built-in traffic; Grafana
    refreshes every 5 seconds. The top row shows request rate, 5xx error rate,
@@ -816,6 +817,13 @@ startup for the first panels to populate.
    5xx ratio is cumulative, so it will lag behind the rate-based Grafana panels.
 5. **Recover and compare.** Switch back to **Nominal**. Latency and errors fall
    on the dashboard and the alerts resolve.
+6. **Inspect a trace in Jaeger.** Click **Order now** in PulseCart or let its
+   built-in traffic generate a request. Open Jaeger using the
+   [Jaeger UI instructions](#jaeger), select the `pulsecart` service, choose a
+   recent time range, and click **Find Traces**. Open a trace to inspect its
+   HTTP request span and order-processing business span, including their
+   durations. PulseCart pushes traces to Jaeger over OTLP; no Prometheus scrape
+   or PromQL query is needed.
 
 Timing is approximate: alert expressions use a 1-minute rate window and most
 alerts have a 30-second `for` clause, so expect roughly 60–90 seconds from
