@@ -1,43 +1,62 @@
 # k8-lab — Kubernetes Observability Lab
 
-A hands-on Kubernetes monitoring and observability lab built entirely on a local laptop.
-No cloud account needed — everything runs inside a multi-node [Kind](https://kind.sigs.k8s.io/) cluster.
+A seven-day local course for monitoring and observing an application on Kubernetes.
 
 ---
 
 ## Overview
 
-This project is a structured learning lab for building a production-style observability stack on Kubernetes.
-It covers cluster provisioning, Helm-based deployments, metrics collection, dashboarding, and alerting —
-all the components you would operate in a real SRE environment.
+Use Kind (Kubernetes running in Docker) to host PulseCart and the observability
+stack. Helm installs services; `kubectl` inspects them. No cloud account is
+required.
 
+The lab collects three kinds of telemetry:
+
+- **Metrics** are numbers over time, such as request rate and CPU. Prometheus
+  scrapes them; Grafana displays them.
+- **Logs** are individual event records. Fluent Bit collects container output
+  and sends it to OpenSearch for search in OpenSearch Dashboards.
+- **Traces** show the steps and timing of a request. PulseCart sends
+  OpenTelemetry data to Jaeger, which stores it in OpenSearch.
+
+```mermaid
+flowchart LR
+  subgraph K["Kind cluster: monitoring-lab"]
+    subgraph APP["Namespace: pulsecart"]
+      PC["PulseCart<br/>metrics, traces, logs"]
+    end
+    subgraph MON["Namespace: monitoring"]
+      PROM["Prometheus"]
+      GRAF["Grafana"]
+      AM["Alertmanager"]
+      NODE["Node Exporter"]
+      KSM["kube-state-metrics"]
+    end
+    subgraph LOG["Namespace: logging"]
+      FB["Fluent Bit<br/>DaemonSet + HTTP metrics"]
+      JAEGER["Jaeger v2<br/>OTLP receiver + Query UI :16686"]
+      OS["OpenSearch<br/>Prometheus exporter plugin"]
+      OSD["OpenSearch Dashboards"]
+    end
+  end
+
+  PROM -->|"scrapes /metrics"| PC
+  PROM -->|"scrapes exporter metrics"| FB
+  PROM -->|"scrapes exporter metrics"| OS
+  PROM -->|"scrapes"| NODE
+  PROM -->|"scrapes"| KSM
+  PROM -->|"sends firing alerts"| AM
+  GRAF -->|"PromQL queries"| PROM
+  PC -->|"OTLP/HTTP :4318"| JAEGER
+  JAEGER -->|"stores trace indices"| OS
+  PC -->|"container stdout/stderr"| FB
+  FB -->|"log records"| OS
+  OSD -->|"searches logs"| OS
 ```
-┌───────────────────────────────────────────────────────────┐
-│                    monitoring-lab (Kind)                   │
-│                                                           │
-│  ┌─────────────┐   ┌─────────────┐   ┌─────────────┐      │
-│  │ control-    │   │  worker-1   │   │  worker-2   │      │
-│  │  plane      │   │             │   │             │      │
-│  └─────────────┘   └──────┬──────┘   └──────┬──────┘      │
-│                            │                 │              │
-│                  ┌─────────┴─────────┐                      │
-│                  │    worker-3       │                      │
-│                  │ workload=logging  │                      │
-│                  └─────────┬─────────┘                      │
-│                            │                                │
-│          ┌─────────────────┴────────────────┐               │
-│          │         Observability Stack                     │
-│          │                                                 │
-│   ┌──────┴──────┐  ┌──────────┐  ┌──────────────────┐    │
-│   │ Prometheus  │  │ Grafana  │  │  Alertmanager    │    │
-│   └──────┬──────┘  └──────────┘  └──────────────────┘    │
-│          │ scrapes                                        │
-│   ┌──────┴──────────────────┐                            │
-│   │  Node Exporter          │  ← DaemonSet (1 per node)  │
-│   │  kube-state-metrics     │  ← Deployment (1 replica)  │
-│   └─────────────────────────┘                            │
-└───────────────────────────────────────────────────────────┘
-```
+
+Follow Days 1–7 in order and run commands from the repository root unless a
+step says otherwise. Day 4 deliberately recreates the cluster and deletes its
+workloads and data; its instructions explain how to reinstall what came before.
 
 ---
 
@@ -162,20 +181,7 @@ CPU or memory to Docker Desktop. OpenSearch will need additional host resources.
 
 ---
 
-## Components and Helm releases
-
-| Component | Configuration | Deployment |
-|---|---|---|
-| Kind environment | [`environments/kind/cluster.yaml`](environments/kind/cluster.yaml) | `scripts/create-cluster.sh` |
-| Observability platform (Prometheus, Grafana, Alertmanager) | [`platform/observability/helm/monitoring-values.yaml`](platform/observability/helm/monitoring-values.yaml) | `scripts/install-monitoring.sh` installs one `kube-prometheus-stack` release |
-| PulseCart app | [`apps/pulsecart/helm/pulsecart/`](apps/pulsecart/helm/pulsecart/) | `scripts/deploy-pulsecart.sh` installs the app only |
-| PulseCart monitoring integration | [`platform/observability/helm/pulsecart-monitoring/`](platform/observability/helm/pulsecart-monitoring/) | `scripts/deploy-pulsecart-monitoring.sh` installs its ServiceMonitor and PrometheusRule |
-| PulseCart alert routing | [`platform/observability/alertmanager/AlertmanagerConfig.yaml`](platform/observability/alertmanager/AlertmanagerConfig.yaml) | Apply after creating its Kubernetes Secret |
-| Logging stack | [`platform/logging/helm/`](platform/logging/helm/) | `scripts/deploy-logging-stack.sh` installs three separate upstream Helm releases |
-
----
-
-## Six-day learning path
+## Seven-day learning path
 
 ### Day 1 — Create a cluster and deploy Prometheus and Grafana
 
@@ -202,21 +208,26 @@ create app-specific monitoring resources later.
 
 ### Day 2 — Deploy PulseCart
 
+For a fresh run, keep the optional trace endpoint empty until Day 7 installs
+Jaeger. In
+[`apps/pulsecart/helm/pulsecart/values.yaml`](apps/pulsecart/helm/pulsecart/values.yaml),
+use:
+
+```yaml
+app:
+  otlpTracesEndpoint: ""
+```
+
+If redoing the course after Day 7, clear the existing Jaeger URL before this
+step. The app chart deploys PulseCart's Deployment and Service:
+
 ```bash
 ./scripts/deploy-pulsecart.sh
 kubectl --context kind-monitoring-lab -n pulsecart get pods,svc
 ```
 
-The app chart creates only the app Deployment and Service. In one terminal,
-forward its port:
-
-```bash
-kubectl --context kind-monitoring-lab -n pulsecart \
-  port-forward svc/pulsecart-pulsecart 8080:8080
-```
-
-In another terminal, test its metrics endpoint before adding Prometheus
-discovery:
+Use the [PulseCart UI access instructions](#accessing-the-uis), then test its
+metrics endpoint:
 
 ```bash
 curl http://localhost:8080/metrics
@@ -241,19 +252,29 @@ The `ServiceMonitor` selects PulseCart's Service and scrapes its named `http`
 port at `/metrics`. The `PrometheusRule` defines alert expressions over those
 scraped metrics.
 
-### Day 4 — Recreate Kind with a dedicated logging worker
+### Day 4 — Recreate Kind with a dedicated logging worker (destructive reset)
 
 The Kind configuration now includes a worker labeled `workload=logging`. Kind
 cannot add a node to an existing cluster, so this step **deletes and recreates
-the cluster**, including its workloads, Secrets, and stored data. Only run it
-when you are ready to reinstall Days 1–3:
+the cluster**, including workloads, Secrets, and stored data. Only run this
+step when you are ready to reinstall the previous days. The script creates the
+cluster with the logging worker:
 
 ```bash
 ./scripts/create-cluster.sh
 kubectl --context kind-monitoring-lab get nodes -L workload
 ```
 
-Confirm one worker has the `workload=logging` label before continuing.
+Confirm a worker has the `workload=logging` label, then reinstall Days 1–3:
+
+```bash
+./scripts/install-monitoring.sh
+./scripts/deploy-pulsecart.sh
+./scripts/deploy-pulsecart-monitoring.sh
+```
+
+If repeating the course after Day 7, clear `app.otlpTracesEndpoint` until
+Jaeger is installed again on Day 7.
 
 ### Day 5 — Deploy OpenSearch, Dashboards, and Fluent Bit
 
@@ -265,6 +286,11 @@ independent upstream Helm releases:
 | `opensearch` | `opensearch/opensearch` `3.11.0` | [`opensearch-values.yaml`](platform/logging/helm/opensearch-values.yaml) | Runs a single OpenSearch node on the `workload=logging` worker |
 | `opensearch-dashboards` | `opensearch/opensearch-dashboards` `3.10.0` | [`opensearch-dashboards-values.yaml`](platform/logging/helm/opensearch-dashboards-values.yaml) | Runs the UI on the logging worker and connects to the OpenSearch Service |
 | `fluent-bit` | `fluent/fluent-bit` `0.59.1` | [`fluent-bit-values.yaml`](platform/logging/helm/fluent-bit-values.yaml) | Runs as a DaemonSet, reads container log files on each node, adds Kubernetes metadata, and sends records to OpenSearch |
+
+Before installing, create a repo-root `.env` containing
+`OPENSEARCH_INITIAL_ADMIN_PASSWORD=<your-strong-password>`. Use at least eight
+characters with lowercase, uppercase, numeric, and special characters. Protect
+the file with `chmod 600 .env`; do not commit the password.
 
 The installer adds the upstream chart repositories, creates the namespace and
 OpenSearch credentials Secret, then installs OpenSearch, Dashboards, and Fluent
@@ -289,8 +315,7 @@ lowercase, uppercase, numeric, and special characters.
 
 OpenSearch and Dashboards use HTTPS internally with the chart's demo
 certificates. Dashboards and Fluent Bit skip certificate verification for
-this local setup. The Dashboards UI itself is accessed over the local
-port-forward below. Persistent storage is disabled, so deleting the OpenSearch
+this local setup. Persistent storage is disabled, so deleting the OpenSearch
 pod or cluster removes indexed logs. The chart enables a privileged init
 container to set the required `vm.max_map_count` value. Dashboards and
 OpenSearch are pinned to the logging worker. Fluent Bit has control-plane
@@ -313,8 +338,9 @@ Prometheus periodically **pulls numeric measurements** from `/metrics`, stores
 time series, and Grafana graphs or aggregates them. Fluent Bit **collects log
 events** from node files and forwards them, while OpenSearch indexes the
 individual records for search in Dashboards. Metrics help answer “how much or
-how often?”; logs help answer “what happened in this particular event?” This
-lab covers metrics and logs; it does not yet collect distributed traces.
+how often?”; logs help answer “what happened in this particular event?”;
+traces help answer “which steps did this request take, and where did time go?”
+Day 7 adds traces to the same PulseCart workload.
 
 PulseCart writes one structured JSON access log to stdout for every completed
 business request. Records include `timestamp`, `level`, `service`, `event`,
@@ -337,15 +363,8 @@ roll out the updated image:
 ./scripts/deploy-pulsecart.sh
 ```
 
-In one terminal, port-forward the app and leave it running:
-
-```bash
-kubectl --context kind-monitoring-lab -n pulsecart \
-  port-forward svc/pulsecart-pulsecart 8080:8080
-```
-
-In another terminal, generate a request and confirm the JSON line in the
-container logs:
+Use the [PulseCart UI access instructions](#accessing-the-uis) to forward the
+app, then generate a request and confirm its JSON log:
 
 ```bash
 curl --fail --silent --show-error http://localhost:8080/api/products >/dev/null
@@ -354,21 +373,15 @@ kubectl --context kind-monitoring-lab -n pulsecart \
   grep '"event":"http_request"'
 ```
 
-Open the UI with a local port-forward:
-
-```bash
-kubectl --context kind-monitoring-lab -n logging \
-  port-forward svc/opensearch-dashboards 5601:5601
-```
-
-Open <http://localhost:5601> and sign in as `admin` using the password in
-`.env`. In **Discover**, create a data view for `kubernetes-*` with `@timestamp`
-as the time field if one does not already exist. Set the time range to **Last
-15 minutes**, then search for `event: "http_request" AND route: "/api/products"`.
-You should see `status_code: 200`, the request duration, and Kubernetes metadata
-such as the PulseCart pod and namespace. Fluent Bit's `Merge_Log On` setting
-parses the JSON line into searchable fields. Allow a short delay for collection
-and indexing.
+Open OpenSearch Dashboards using the
+[UI access instructions](#accessing-the-uis), then sign in as `admin` with the
+password in `.env`. In **Discover**, create a data view for `kubernetes-*` with
+`@timestamp` as the time field if one does not already exist. Set the time
+range to **Last 15 minutes**, then search for
+`event: "http_request" AND route: "/api/products"`. You should see
+`status_code: 200`, request duration, and Kubernetes metadata such as the
+PulseCart pod and namespace. Fluent Bit's `Merge_Log On` setting parses the JSON
+line into searchable fields. Allow a short delay for collection and indexing.
 
 Check Helm release status and Fluent Bit logs if indices do not appear:
 
@@ -533,11 +546,13 @@ compare its metric names and labels with the targets and queries in Prometheus.
 
 ### Day 7 — Trace PulseCart with OpenTelemetry, Jaeger, and OpenSearch
 
-PulseCart is instrumented with the OpenTelemetry Node.js SDK. Automatic HTTP and
-Express instrumentation creates request spans, and the order flow adds a
-business span. Access logs include trace and span IDs for correlation. Tracing
-starts when the app's OTLP traces endpoint is configured; the implementation
-and its export test are in `apps/pulsecart/src/` and `apps/pulsecart/test/`.
+A trace represents a request; spans represent timed steps within it. PulseCart
+is instrumented with the OpenTelemetry Node.js SDK. Automatic HTTP and Express
+instrumentation creates request spans, and the order flow adds a business span.
+When tracing is enabled, access logs include trace and span IDs for
+correlation. Tracing starts when the app's OTLP (OpenTelemetry Protocol) traces
+endpoint is configured; the implementation and export test are in
+`apps/pulsecart/src/` and `apps/pulsecart/test/`.
 
 #### 1. Deploy Jaeger with OpenSearch storage
 
@@ -620,19 +635,12 @@ kubectl --context kind-monitoring-lab -n logging get pods,svc -l app.kubernetes.
 kubectl --context kind-monitoring-lab -n pulsecart rollout status deployment/pulsecart-pulsecart
 ```
 
-Forward the Jaeger UI to localhost:
-
-```bash
-kubectl --context kind-monitoring-lab -n logging \
-  port-forward svc/jaeger 16686:16686
-```
-
-Open <http://localhost:16686>, select the `pulsecart` service, and search a
-recent time range. PulseCart's demo traffic generates requests automatically;
-the traces include HTTP request spans and the order-processing span. Jaeger
-stores trace indices with the `pulsecart` prefix in OpenSearch. OpenSearch
-Dashboards can inspect those indices, while Jaeger UI provides the trace search
-and span visualization.
+Open Jaeger using the [UI access instructions](#accessing-the-uis), select the
+`pulsecart` service, and search a recent time range. PulseCart's demo traffic
+generates requests automatically; traces include HTTP request spans and the
+order-processing span. Jaeger stores trace indices with the `pulsecart` prefix
+in OpenSearch. OpenSearch Dashboards can inspect those indices, while Jaeger UI
+provides trace search and span visualization.
 
 This lab's OpenSearch persistence is disabled, so traces are lost if the
 OpenSearch pod or cluster is recreated. No Prometheus scrape configuration is
@@ -642,6 +650,18 @@ to scrape metrics separately.
 ---
 
 ## Accessing the UIs
+
+Run each port-forward in its own terminal and leave it running while using
+that UI. These commands connect your laptop to Services inside Kind.
+
+### PulseCart
+
+```bash
+kubectl --context kind-monitoring-lab -n pulsecart \
+  port-forward svc/pulsecart-pulsecart 8080:8080
+```
+
+Open <http://localhost:8080>.
 
 ### Prometheus
 
@@ -676,6 +696,24 @@ kubectl --context kind-monitoring-lab -n monitoring \
   port-forward svc/monitoring-stack-kube-prom-alertmanager 9093:9093
 ```
 Open: http://localhost:9093
+
+### OpenSearch Dashboards
+
+```bash
+kubectl --context kind-monitoring-lab -n logging \
+  port-forward svc/opensearch-dashboards 5601:5601
+```
+
+Open <http://localhost:5601>. Sign in as `admin` with the password in `.env`.
+
+### Jaeger
+
+```bash
+kubectl --context kind-monitoring-lab -n logging \
+  port-forward svc/jaeger 16686:16686
+```
+
+Open <http://localhost:16686>.
 
 ---
 
@@ -732,21 +770,6 @@ kind delete cluster --name monitoring-lab
 
 ---
 
-## Learning Roadmap
-
-This lab is part of a structured DevOps/SRE learning path:
-
-- [x] **Phase 1** — Docker Desktop setup and container fundamentals
-- [x] **Phase 2** — Kind cluster creation and kubectl basics
-- [x] **Phase 3** — Prometheus architecture, PromQL, Node Exporter, kube-state-metrics
-- [ ] **Phase 4** — Grafana dashboards built from scratch using PromQL
-- [ ] **Phase 5** — Alertmanager rules (CPU, memory, pod crash-loops)
-- [ ] **Phase 6** — Recording rules for pre-computed expensive queries
-- [ ] **Phase 7** — Failure simulation and observability coverage validation
-- [ ] **Phase 8** — Kubernetes log collection with Fluent Bit, OpenSearch, and OpenSearch Dashboards
-
----
-
 ## Resources
 
 - [Prometheus Documentation](https://prometheus.io/docs/)
@@ -756,6 +779,8 @@ This lab is part of a structured DevOps/SRE learning path:
 - [PromQL Cheat Sheet](https://promlabs.com/promql-cheat-sheet/)
 - [OpenSearch Helm Charts](https://github.com/opensearch-project/helm-charts)
 - [Fluent Bit Helm Charts](https://github.com/fluent/helm-charts)
+- [Jaeger Documentation](https://www.jaegertracing.io/docs/2.23/)
+- [Jaeger Helm Chart](https://github.com/jaegertracing/helm-charts/tree/main/charts/jaeger)
 
 ---
 
@@ -982,12 +1007,12 @@ routes PulseCart alerts to Slack only. It is not applied automatically. Set its
 The webhook URL must be stored in a Kubernetes Secret named
 `pulsecart-notification-secrets` in the `pulsecart` namespace. In Slack, copy
 the Incoming Webhook URL using Slack's **Copy** button. Keep it out of chat and
-Git. Put the webhook and OpenSearch password in separate, unquoted entries in
-the root `.env` file; the deployment scripts read only their own variable:
+Git. Add it as an unquoted entry in the root `.env` file; keep the OpenSearch
+password entry created on Day 5. Each deployment script reads only its own
+variable:
 
 ```dotenv
 SLACK_WEBHOOK_URL=<Slack Incoming Webhook URL>
-OPENSEARCH_INITIAL_ADMIN_PASSWORD=<strong password>
 ```
 
 Restrict access to the file:
@@ -1037,98 +1062,15 @@ requests that attempt orders), `--help`. The script prints completed/5xx
 counts and latency percentiles, which is handy for comparing a calm run with a
 chaos run.
 
-### Deploy to the local Kind cluster with Helm
-
-The PulseCart app chart deploys the app independently. Its ServiceMonitor,
-PrometheusRule, and Grafana dashboard are deployed separately on Day 3.
-
-You need Docker Desktop (or another running Docker engine), `kind`, `kubectl`,
-and Helm installed. Day 2 only requires the cluster; install the monitoring
-platform on Day 1 before proceeding to Day 3.
-
-#### Day 2: build the app and install its Helm release
-
-Run from the repository root. The helper script builds and loads the image,
-then installs only the PulseCart Deployment and Service:
-
-```bash
-./scripts/deploy-pulsecart.sh
-```
-
-To see the underlying Helm commands, build and load the image, then install
-the app chart:
-
-```bash
-cd apps/pulsecart
-docker build -t pulsecart:1.0.0 .
-kind load docker-image pulsecart:1.0.0 --name monitoring-lab
-helm upgrade --install pulsecart ./helm/pulsecart \
-  --kube-context kind-monitoring-lab \
-  --namespace pulsecart --create-namespace \
-  --set image.tag=1.0.0 \
-  --wait
-```
-
-The app chart creates the namespace, Deployment, and ClusterIP Service. It
-does not create monitoring resources. Verify the app:
-
-```bash
-kubectl --context kind-monitoring-lab -n pulsecart get pods,svc
-```
-
-#### Day 3: install the monitoring integration
-
-The helper installs the separate monitoring chart and provisions the dashboard:
-
-```bash
-cd /path/to/k8s-lab
-./scripts/deploy-pulsecart-monitoring.sh
-```
-
-For Helm-only installation of the ServiceMonitor and PrometheusRule:
-
-```bash
-helm upgrade --install pulsecart-monitoring \
-  ./platform/observability/helm/pulsecart-monitoring \
-  --kube-context kind-monitoring-lab \
-  --namespace pulsecart --create-namespace \
-  --set-string app.release=pulsecart \
-  --set-string monitoring.release=monitoring-stack \
-  --wait
-```
-
-The monitoring chart selects the app Service using its name and release labels.
-Its `release` label must match the Prometheus Helm release; the default is
-`monitoring-stack`. The platform values configure Prometheus to discover
-ServiceMonitors across namespaces.
-
-Open the app and monitoring UIs using port-forwards (run each in a separate
-terminal):
-
-```bash
-kubectl --context kind-monitoring-lab -n pulsecart \
-  port-forward svc/pulsecart-pulsecart 8080:8080
-kubectl --context kind-monitoring-lab -n monitoring \
-  port-forward svc/monitoring-stack-kube-prom-prometheus 9091:9090
-kubectl --context kind-monitoring-lab -n monitoring \
-  port-forward svc/monitoring-stack-grafana 3001:80
-```
-
-In Prometheus, check **Status → Targets** for the `serviceMonitor/pulsecart/...`
-target, or query `up{job="pulsecart"}` and
-`pulsecart_http_requests_total`. The Day 3 helper provisions the dashboard in
-Grafana under **Dashboards → General**.
-
-The default dashboard datasource UID is `prometheus`, matching the datasource
-provisioned by `kube-prometheus-stack`. If you change that datasource UID,
-update the dashboard's datasource references as well.
-
 ### Project layout
 
 ```
 apps/pulsecart/
 ├── src/
-│   ├── app.js          Express app, route labels, HTTP instrumentation, chaos middleware
+│   ├── app.js          Express routes, order span, chaos middleware
+│   ├── instrumentation.js  OpenTelemetry SDK, HTTP/Express instrumentation, OTLP export
+│   ├── routes.js       Normalized, low-cardinality route labels
+│   ├── telemetry.js    Tracer and trace-correlated log helpers
 │   ├── domain.js       Products, order/payment simulation, chaos modes
 │   ├── metrics.js      Prometheus registry and metric definitions
 │   ├── server.js       Listening process, env config, traffic start/stop, shutdown
@@ -1145,6 +1087,7 @@ apps/pulsecart/
 │   ├── load.js
 │   └── build-dashboard.mjs
 ├── test/app.test.js
+├── test/tracing.test.js
 ├── Dockerfile
 └── package.json
 ```
