@@ -1,0 +1,73 @@
+storage:
+  type: opensearch
+
+jaeger:
+  replicas: 1
+  extraEnv:
+    - name: OPENSEARCH_USERNAME
+      valueFrom:
+        secretKeyRef:
+          name: opensearch-credentials
+          key: username
+    - name: OPENSEARCH_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: opensearch-credentials
+          key: password
+
+userconfig:
+  service:
+    extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+    pipelines:
+      traces:
+        receivers: [otlp]
+        processors: [batch]
+        exporters: [jaeger_storage_exporter]
+  extensions:
+    healthcheckv2:
+      use_v2: true
+      http:
+        endpoint: 0.0.0.0:13133
+    jaeger_query:
+      storage:
+        traces: pulsecart_trace_store
+        traces_archive: pulsecart_trace_store
+    jaeger_storage:
+      backends:
+        pulsecart_trace_store:
+          opensearch:
+            server_urls:
+              - https://opensearch-cluster-master.logging.svc.cluster.local:9200
+            auth:
+              basic:
+                username: ${env:OPENSEARCH_USERNAME}
+                password: ${env:OPENSEARCH_PASSWORD}
+            tls:
+              # shortcut: skips verification for this local self-signed certificate; use a trusted CA outside Kind.
+              insecure_skip_verify: true
+            indices:
+              index_prefix: pulsecart
+              spans:
+                shards: 1
+                replicas: 0
+              services:
+                shards: 1
+                replicas: 0
+              dependencies:
+                shards: 1
+                replicas: 0
+              sampling:
+                shards: 1
+                replicas: 0
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+  processors:
+    batch: {}
+  exporters:
+    jaeger_storage_exporter:
+      trace_storage: pulsecart_trace_store

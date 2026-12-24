@@ -38,6 +38,10 @@ spec:
               value: {{ .Values.app.demoTrafficIntervalMs | quote }}
             - name: CHAOS_MODE
               value: {{ .Values.app.chaosMode | quote }}
+            {{ if .Values.app.otlpTracesEndpoint }}
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              value: {{ .Values.app.otlpTracesEndpoint | quote }}
+            {{ end }}
           livenessProbe:
             httpGet:
               path: /healthz

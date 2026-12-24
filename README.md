@@ -58,6 +58,7 @@ all the components you would operate in a real SRE environment.
 | [OpenSearch](https://opensearch.org/) | Chart 3.11.0 | Single-node log storage for this local lab |
 | [OpenSearch Dashboards](https://opensearch.org/docs/latest/dashboards/) | Chart 3.10.0 | Search and explore collected logs |
 | [Fluent Bit](https://fluentbit.io/) | Chart 0.59.1 | Collect container logs from every Kind node and forward them to OpenSearch |
+| [Jaeger](https://www.jaegertracing.io/) | Chart 4.21.0 / Jaeger 2.23.0 | Receive PulseCart OTLP traces, store them in OpenSearch, and query them in Jaeger UI |
 
 ---
 
@@ -100,6 +101,7 @@ k8-lab/
 │   ├── helm/monitoring-values.yaml
 │   ├── helm/pulsecart-monitoring/  # PulseCart ServiceMonitor and PrometheusRule
 │   ├── fluent-bit-servicemonitor.yaml
+│   ├── jaeger-values.yaml
 │   └── alertmanager/AlertmanagerConfig.yaml
 ├── platform/logging/
 │   ├── grafana/
@@ -528,6 +530,106 @@ The OpenSearch exporter plugin and its ServiceMonitor are configured in
 Fluent Bit scrape target is configured by the ServiceMonitor described above.
 If an imported dashboard shows no data, confirm its Prometheus datasource and
 compare its metric names and labels with the targets and queries in Prometheus.
+
+### Day 7 — Trace PulseCart with OpenTelemetry, Jaeger, and OpenSearch
+
+PulseCart is instrumented with the OpenTelemetry Node.js SDK. Automatic HTTP and
+Express instrumentation creates request spans, and the order flow adds a
+business span. Access logs include trace and span IDs for correlation. Tracing
+starts when the app's OTLP traces endpoint is configured; the implementation
+and its export test are in `apps/pulsecart/src/` and `apps/pulsecart/test/`.
+
+#### 1. Deploy Jaeger with OpenSearch storage
+
+Jaeger v2 receives OTLP traces and writes them to the existing OpenSearch
+cluster. The chart deploys Jaeger's collector and query UI together; no separate
+OpenTelemetry Collector or Tempo deployment is needed for this lab.
+
+The Jaeger values are in
+[`jaeger-values.yaml`](platform/observability/jaeger-values.yaml). They configure:
+
+- The OTLP/gRPC receiver on port `4317` and OTLP/HTTP receiver on `4318`.
+- Jaeger Query with its UI on port `16686`.
+- OpenSearch at
+  `https://opensearch-cluster-master.logging.svc.cluster.local:9200`.
+- Basic Auth values from the existing `opensearch-credentials` Secret, injected
+  into Jaeger as environment variables. Do not put credentials in the values
+  file.
+- The `pulsecart` index prefix, one shard per index, and zero replicas. Zero
+  replicas avoids unassigned replica shards on this single-node OpenSearch
+  cluster.
+
+The local OpenSearch HTTP certificate is self-signed, so this lab's Jaeger
+config sets `insecure_skip_verify: true`. Use a trusted CA instead of skipping
+verification outside this local Kind environment.
+
+Add the Jaeger chart repository and install the pinned chart in `logging`, the
+namespace containing the OpenSearch credentials Secret:
+
+```bash
+helm repo add jaegertracing https://jaegertracing.github.io/helm-charts
+helm repo update jaegertracing
+
+helm upgrade --install jaeger jaegertracing/jaeger \
+  --kube-context kind-monitoring-lab \
+  --namespace logging \
+  --version 4.21.0 \
+  --values platform/observability/jaeger-values.yaml \
+  --wait --timeout 5m
+```
+
+The Jaeger chart is marked experimental; keep the version pinned and review
+chart changes before upgrading.
+
+#### 2. Send PulseCart traces to Jaeger
+
+Set `app.otlpTracesEndpoint` in
+[`apps/pulsecart/helm/pulsecart/values.yaml`](apps/pulsecart/helm/pulsecart/values.yaml):
+
+```yaml
+app:
+  otlpTracesEndpoint: "http://jaeger.logging.svc.cluster.local:4318/v1/traces"
+```
+
+From the repository root, build and load the instrumented image into Kind and
+upgrade the PulseCart release:
+
+```bash
+IMAGE_TAG=1.0.0-otel ./scripts/deploy-pulsecart.sh
+```
+
+The unique image tag ensures the Deployment rolls out the instrumented image.
+The deployment script builds the app image, loads it into the `monitoring-lab`
+Kind cluster, and upgrades its Helm release. Keep tracing disabled by leaving
+`app.otlpTracesEndpoint` empty when no OTLP receiver is deployed.
+
+#### 3. Verify and view traces
+
+Check that Jaeger is ready and its Service exposes the OTLP and query ports:
+
+```bash
+kubectl --context kind-monitoring-lab -n logging get pods,svc -l app.kubernetes.io/instance=jaeger
+kubectl --context kind-monitoring-lab -n pulsecart rollout status deployment/pulsecart-pulsecart
+```
+
+Forward the Jaeger UI to localhost:
+
+```bash
+kubectl --context kind-monitoring-lab -n logging \
+  port-forward svc/jaeger 16686:16686
+```
+
+Open <http://localhost:16686>, select the `pulsecart` service, and search a
+recent time range. PulseCart's demo traffic generates requests automatically;
+the traces include HTTP request spans and the order-processing span. Jaeger
+stores trace indices with the `pulsecart` prefix in OpenSearch. OpenSearch
+Dashboards can inspect those indices, while Jaeger UI provides the trace search
+and span visualization.
+
+This lab's OpenSearch persistence is disabled, so traces are lost if the
+OpenSearch pod or cluster is recreated. No Prometheus scrape configuration is
+needed for traces; PulseCart pushes OTLP to Jaeger, while Prometheus continues
+to scrape metrics separately.
 
 ---
 

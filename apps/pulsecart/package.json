@@ -6,16 +6,22 @@
   "type": "module",
   "main": "src/server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "start": "node --experimental-loader=@opentelemetry/instrumentation/hook.mjs --import ./src/instrumentation.js src/server.js",
+    "dev": "node --experimental-loader=@opentelemetry/instrumentation/hook.mjs --import ./src/instrumentation.js --watch src/server.js",
     "dashboard:build": "node scripts/build-dashboard.mjs",
     "load": "node scripts/load.js",
     "test": "node --test"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.15"
   },
   "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
+    "@opentelemetry/instrumentation": "0.303.0",
+    "@opentelemetry/instrumentation-express": "0.75.0",
+    "@opentelemetry/instrumentation-http": "0.303.0",
+    "@opentelemetry/sdk-node": "0.303.0",
     "@prometheus-io/client": "0.16.1",
     "express": "5.3.0"
   }

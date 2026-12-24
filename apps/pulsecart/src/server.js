@@ -1,3 +1,4 @@
+import { shutdownTelemetry } from './instrumentation.js';
 import { createApp } from './app.js';
 import { startTrafficGenerator } from './traffic.js';
 
@@ -57,9 +58,15 @@ const server = app.listen(port, host, () => {
   const shutdown = (signal) => {
     console.log(`\n[pulsecart] ${signal} received, shutting down.`);
     traffic.stop();
-    server.close((error) => {
+    server.close(async (error) => {
       if (error) {
         console.error('[pulsecart] Shutdown error', error);
+        process.exit(1);
+      }
+      try {
+        await shutdownTelemetry();
+      } catch (telemetryError) {
+        console.error('[pulsecart] OpenTelemetry shutdown error', telemetryError);
         process.exit(1);
       }
       process.exit(0);

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { SpanStatusCode } from '@opentelemetry/api';
 import express from 'express';
 
 import {
@@ -13,54 +14,16 @@ import {
 } from './domain.js';
 import { SERVICE_NAME, VERSION } from './info.js';
 import { createMetrics } from './metrics.js';
+import { getActiveTraceFields, tracer, UNINSTRUMENTED_PATHS } from './telemetry.js';
+import { normalizePath, resolveRouteLabel } from './routes.js';
+
+export { normalizePath, resolveRouteLabel } from './routes.js';
 
 const PUBLIC_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
   'public',
 );
-
-// Keep infrastructure polling out of business request metrics and access logs.
-const UNINSTRUMENTED_PATHS = new Set([
-  '/metrics',
-  '/healthz',
-  '/readyz',
-  '/favicon.ico',
-  '/api/stats',
-]);
-
-export function normalizePath(pathname) {
-  if (!pathname) return '/';
-  let normalized = pathname;
-  while (normalized.length > 1 && normalized.endsWith('/')) {
-    normalized = normalized.slice(0, -1);
-  }
-  return normalized || '/';
-}
-
-/**
- * Map a request to a low-cardinality route label.
- *
- * Order IDs and other path parameters must never become label values, so this
- * intentionally mirrors the small route table rather than using req.path.
- */
-export function resolveRouteLabel(method, pathname) {
-  const route = normalizePath(pathname);
-
-  if (method === 'GET') {
-    if (route === '/' || route === '/index.html') return '/';
-    if (route === '/api/products') return '/api/products';
-    if (/^\/api\/orders\/[^/]+$/.test(route)) return '/api/orders/:id';
-    if (route === '/api/chaos') return '/api/chaos';
-  }
-
-  if (method === 'POST') {
-    if (route === '/api/orders') return '/api/orders';
-    if (route === '/api/chaos') return '/api/chaos';
-  }
-
-  return 'unmatched';
-}
 
 export function createApp(options = {}) {
   const {
@@ -136,6 +99,7 @@ export function createApp(options = {}) {
       return;
     }
 
+    const traceFields = getActiveTraceFields();
     const startedAt = process.hrtime.bigint();
     let settled = false;
     metrics.httpRequestsInFlight.inc();
@@ -163,6 +127,7 @@ export function createApp(options = {}) {
           level,
           service: SERVICE_NAME,
           event: 'http_request',
+          ...traceFields,
           method: req.method,
           route,
           status_code: res.statusCode,
@@ -253,7 +218,23 @@ export function createApp(options = {}) {
 
       metrics.ordersInProgress.inc();
       orderStarted = true;
-      const result = await domain.processOrder({ product, quantity });
+      const result = await tracer.startActiveSpan('pulsecart.order.process', async (span) => {
+        span.setAttribute('order.quantity', quantity);
+        try {
+          const orderResult = await domain.processOrder({ product, quantity });
+          span.setAttribute('payment.result', orderResult.ok ? 'success' : 'failure');
+          if (!orderResult.ok) {
+            span.setStatus({ code: SpanStatusCode.ERROR, message: orderResult.reason });
+          }
+          return orderResult;
+        } catch (error) {
+          span.recordException(error);
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw error;
+        } finally {
+          span.end();
+        }
+      });
 
       if (!result.ok) {
         metrics.paymentDuration.observe({ result: 'failure' }, result.durationSeconds);
