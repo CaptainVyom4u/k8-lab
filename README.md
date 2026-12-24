@@ -559,9 +559,17 @@ The Jaeger values are in
   replicas avoids unassigned replica shards on this single-node OpenSearch
   cluster.
 
-The local OpenSearch HTTP certificate is self-signed, so this lab's Jaeger
-config sets `insecure_skip_verify: true`. Use a trusted CA instead of skipping
-verification outside this local Kind environment.
+The local OpenSearch HTTPS endpoint uses a self-signed certificate. We checked
+the endpoint from the OpenSearch pod: HTTPS on port `9200` returned `401` when
+called without credentials, while plain HTTP did not return an HTTP response.
+This confirmed that Jaeger must use HTTPS and authenticate with Basic Auth.
+
+Jaeger does not trust the local demo certificate by default, so the lab config
+sets `tls.insecure_skip_verify: true`. This skips certificate-chain and
+hostname verification for Jaeger's OpenSearch connection; it does **not** turn
+off TLS or OpenSearch Basic Auth. The username and password still come from the
+`opensearch-credentials` Secret. Outside this local Kind lab, configure Jaeger
+to trust the OpenSearch CA instead of skipping certificate verification.
 
 Add the Jaeger chart repository and install the pinned chart in `logging`, the
 namespace containing the OpenSearch credentials Secret:
