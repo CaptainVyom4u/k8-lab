@@ -22,8 +22,8 @@ kubectl --context kind-monitoring-lab -n pulsecart \
 ```
 
 The app's `/metrics` endpoint is available, but Prometheus will not scrape it
-until you complete Day 3. Follow the [repository README's three-day learning
-path](../../README.md#three-day-learning-path) to install the monitoring
+until you complete Day 3. Follow the [repository README's six-day learning
+path](../../README.md#six-day-learning-path) to install the monitoring
 platform first, then deploy the separate ServiceMonitor, PrometheusRule, and
 Grafana dashboard.
 

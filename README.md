@@ -1,6 +1,6 @@
 # k8-lab — Kubernetes Observability Lab
 
-A seven-day local course for monitoring and observing an application on Kubernetes.
+A six-day local course for monitoring and observing an application on Kubernetes.
 
 ---
 
@@ -54,9 +54,9 @@ flowchart LR
   OSD -->|"searches logs"| OS
 ```
 
-Follow Days 1–7 in order and run commands from the repository root unless a
-step says otherwise. Day 4 deliberately recreates the cluster and deletes its
-workloads and data; its instructions explain how to reinstall what came before.
+Follow Days 1–6 in order and run commands from the repository root unless a
+step says otherwise. Day 1 creates the four-node cluster; later days add
+workloads without resetting it.
 
 ---
 
@@ -141,7 +141,8 @@ k8-lab/
 
 ### Cluster Configuration
 
-The 4-node Kind cluster uses custom pod and service subnets configured in
+The 4-node Kind cluster (one control-plane node and three workers) uses custom
+pod and service subnets configured in
 [`environments/kind/cluster.yaml`](environments/kind/cluster.yaml).
 
 ```yaml
@@ -167,21 +168,22 @@ nodes:
 | Node | Role |
 |---|---|
 | `monitoring-lab-control-plane` | API server, scheduler, etcd, controller manager |
-| `monitoring-lab-worker` | Workload node — runs Prometheus, Grafana |
-| `monitoring-lab-worker2` | Workload node — runs Node Exporter, KSM |
-| `monitoring-lab-worker3` | Logging node — labeled `workload=logging` for OpenSearch and OpenSearch Dashboards |
+| `monitoring-lab-worker` | General workload node — runs the app and monitoring stack |
+| `monitoring-lab-worker2` | General workload node |
+| `monitoring-lab-worker3` | Dedicated logging node — labeled `workload=logging` for OpenSearch and Dashboards |
 
-Fluent Bit will run as a DaemonSet across the cluster to collect logs from all
-nodes; the logging label is for scheduling the OpenSearch workloads. Kind
-cannot add nodes to an existing cluster, so the cluster must be recreated to
-use this configuration. `scripts/create-cluster.sh` deletes an existing
-cluster before creating it, which removes its workloads and data.
-Kind nodes are containers on the same host, so this extra node does not add
-CPU or memory to Docker Desktop. OpenSearch will need additional host resources.
+Fluent Bit runs as a DaemonSet to collect logs from all nodes. OpenSearch and
+OpenSearch Dashboards are scheduled on the dedicated logging worker. Kind
+cannot add or remove nodes in an existing cluster;
+`scripts/create-cluster.sh` deletes an existing cluster before recreating it,
+which removes its workloads and data. Create this four-node cluster on Day 1;
+the later course days do not recreate it. Kind nodes are containers on the same
+host, so all four nodes share the CPU and memory allocated to Docker Desktop.
+OpenSearch needs additional host resources.
 
 ---
 
-## Seven-day learning path
+## Six-day learning path
 
 ### Day 1 — Create a cluster and deploy Prometheus and Grafana
 
@@ -208,7 +210,7 @@ create app-specific monitoring resources later.
 
 ### Day 2 — Deploy PulseCart
 
-For a fresh run, keep the optional trace endpoint empty until Day 7 installs
+For a fresh run, keep the optional trace endpoint empty until Day 6 installs
 Jaeger. In
 [`apps/pulsecart/helm/pulsecart/values.yaml`](apps/pulsecart/helm/pulsecart/values.yaml),
 use:
@@ -218,7 +220,7 @@ app:
   otlpTracesEndpoint: ""
 ```
 
-If redoing the course after Day 7, clear the existing Jaeger URL before this
+If redoing the course after Day 6, clear the existing Jaeger URL before this
 step. The app chart deploys PulseCart's Deployment and Service:
 
 ```bash
@@ -252,31 +254,7 @@ The `ServiceMonitor` selects PulseCart's Service and scrapes its named `http`
 port at `/metrics`. The `PrometheusRule` defines alert expressions over those
 scraped metrics.
 
-### Day 4 — Recreate Kind with a dedicated logging worker (destructive reset)
-
-The Kind configuration now includes a worker labeled `workload=logging`. Kind
-cannot add a node to an existing cluster, so this step **deletes and recreates
-the cluster**, including workloads, Secrets, and stored data. Only run this
-step when you are ready to reinstall the previous days. The script creates the
-cluster with the logging worker:
-
-```bash
-./scripts/create-cluster.sh
-kubectl --context kind-monitoring-lab get nodes -L workload
-```
-
-Confirm a worker has the `workload=logging` label, then reinstall Days 1–3:
-
-```bash
-./scripts/install-monitoring.sh
-./scripts/deploy-pulsecart.sh
-./scripts/deploy-pulsecart-monitoring.sh
-```
-
-If repeating the course after Day 7, clear `app.otlpTracesEndpoint` until
-Jaeger is installed again on Day 7.
-
-### Day 5 — Deploy OpenSearch, Dashboards, and Fluent Bit
+### Day 4 — Deploy OpenSearch, Dashboards, and Fluent Bit
 
 The logging stack is installed in its own `logging` namespace and uses three
 independent upstream Helm releases:
@@ -295,7 +273,7 @@ the file with `chmod 600 .env`; do not commit the password.
 The installer adds the upstream chart repositories, creates the namespace and
 OpenSearch credentials Secret, then installs OpenSearch, Dashboards, and Fluent
 Bit in dependency order. It waits for each Helm release and stops if the
-logging-labeled node or a strong `OPENSEARCH_INITIAL_ADMIN_PASSWORD` entry in
+logging-labeled node or a valid `OPENSEARCH_INITIAL_ADMIN_PASSWORD` entry in
 `.env` is missing.
 
 ```bash
@@ -317,8 +295,8 @@ OpenSearch and Dashboards use HTTPS internally with the chart's demo
 certificates. Dashboards and Fluent Bit skip certificate verification for
 this local setup. Persistent storage is disabled, so deleting the OpenSearch
 pod or cluster removes indexed logs. The chart enables a privileged init
-container to set the required `vm.max_map_count` value. Dashboards and
-OpenSearch are pinned to the logging worker. Fluent Bit has control-plane
+container to set the required `vm.max_map_count` value. OpenSearch and
+Dashboards are pinned to the logging worker. Fluent Bit has control-plane
 tolerations so it can collect container logs from all nodes.
 
 #### How the logging pillar works
@@ -340,7 +318,7 @@ events** from node files and forwards them, while OpenSearch indexes the
 individual records for search in Dashboards. Metrics help answer “how much or
 how often?”; logs help answer “what happened in this particular event?”;
 traces help answer “which steps did this request take, and where did time go?”
-Day 7 adds traces to the same PulseCart workload.
+Day 6 adds traces to the same PulseCart workload.
 
 PulseCart writes one structured JSON access log to stdout for every completed
 business request. Records include `timestamp`, `level`, `service`, `event`,
@@ -410,10 +388,10 @@ need to be increased. The upstream OpenSearch chart recommends 8 GiB available
 for an OpenSearch deployment; the metrics stack running alongside it adds to
 the total.
 
-### Day 6 — Monitor Fluent Bit and OpenSearch with Prometheus and Grafana
+### Day 5 — Monitor Fluent Bit and OpenSearch with Prometheus and Grafana
 
 This step uses the Prometheus and Grafana release from Day 1 and the logging
-stack from Day 5. A `ServiceMonitor` tells the Prometheus Operator where to
+stack from Day 4. A `ServiceMonitor` tells the Prometheus Operator where to
 scrape metrics; Fluent Bit exposes its own metrics, while OpenSearch uses the
 Prometheus exporter plugin.
 
@@ -544,7 +522,7 @@ Fluent Bit scrape target is configured by the ServiceMonitor described above.
 If an imported dashboard shows no data, confirm its Prometheus datasource and
 compare its metric names and labels with the targets and queries in Prometheus.
 
-### Day 7 — Trace PulseCart with OpenTelemetry, Jaeger, and OpenSearch
+### Day 6 — Trace PulseCart with OpenTelemetry, Jaeger, and OpenSearch
 
 A trace represents a request; spans represent timed steps within it. PulseCart
 is instrumented with the OpenTelemetry Node.js SDK. Automatic HTTP and Express
@@ -1008,7 +986,7 @@ The webhook URL must be stored in a Kubernetes Secret named
 `pulsecart-notification-secrets` in the `pulsecart` namespace. In Slack, copy
 the Incoming Webhook URL using Slack's **Copy** button. Keep it out of chat and
 Git. Add it as an unquoted entry in the root `.env` file; keep the OpenSearch
-password entry created on Day 5. Each deployment script reads only its own
+password entry created on Day 4. Each deployment script reads only its own
 variable:
 
 ```dotenv
